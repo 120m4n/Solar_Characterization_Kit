@@ -1,0 +1,8 @@
+# Entornos y herramientas
+.venv/
+
+# Spec Kit (local)
+.specify/
+.claude/
+specs/
+.pio/
