@@ -99,6 +99,9 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <p class="cap" id="cap"></p>
  <div id="chs"></div>
  <div id="est" role="status"></div>
+ <div class="row"><button type="button" class="b" id="bDis">Analizar curva de descarga</button></div>
+ <div id="dis" role="status"></div>
+ <canvas class="cv s" id="cvD" style="display:none" role="img" aria-label="Tensión de la batería medida y proyectada hasta la tensión de corte"></canvas>
  <h2 id="h_en">Energía de esta sesión</h2>
  <div class="tw" role="region" aria-labelledby="h_en" tabindex="0"><table><caption class="vh">Energía acumulada por canal</caption>
  <thead><tr><th scope="col">Canal</th><th scope="col">Wh</th><th scope="col">Ah</th><th scope="col">Pico (mW)</th></tr></thead><tbody id="en"></tbody></table></div>
@@ -251,6 +254,21 @@ function estimate(b,v,i,p){
  if(v<=cut)return{st:'cut'};
  const h=b.mah/1000*3.7*(soc(v)-soc(cut))/100*1000/p;
  return{st:'ok',h,lo:h*0.8,hi:h*1.2};}
+// Tendencia lineal de V en la última descarga continua (mín. 60 s, últimos 10 min). log:[{t,S}], b:{mah,cutV}.
+// Devuelve {st:'none'|'short'|'flat'|'cut'|'ok', h?, hc?, v0?, slope?, cut?, run?} ; h = horas hasta el corte por tendencia, hc = por capacidad.
+function discharge(log,b){
+ const cut=b&&b.cutV>0?b.cutV:3;let run=[];
+ for(let j=log.length-1;j>=0;j--){const h=log[j];if(h.S.bat.i>=-2||(run.length&&run[run.length-1].t-h.t>30))break;run.push(h);}
+ if(!run.length)return{st:'none'};
+ run.reverse();const t1=run[run.length-1].t;run=run.filter(h=>h.t>=t1-600);
+ if(t1-run[0].t<60)return{st:'short'};
+ const n=run.length,mt=run.reduce((a,h)=>a+h.t,0)/n,mv=run.reduce((a,h)=>a+h.S.bat.v,0)/n;
+ let sxy=0,sxx=0;for(const h of run){sxy+=(h.t-mt)*(h.S.bat.v-mv);sxx+=(h.t-mt)**2;}
+ const slope=sxy/sxx,v0=mv+slope*(t1-mt);
+ if(!(slope<0))return{st:'flat'};
+ if(v0<=cut)return{st:'cut'};
+ const ia=run.reduce((a,h)=>a+h.S.bat.i,0)/n,pa=-run.reduce((a,h)=>a+h.S.bat.p,0)/n,e=estimate(b,v0,ia,pa);
+ return{st:'ok',h:(v0-cut)/-slope/3600,hc:e.st==='ok'?e.h:null,v0,slope,cut,run};}
 //ESTIMATE-END
 /* ---------- ajustes y presets (solo en este navegador) ---------- */
 const CRIT0={eff:false,effMode:'abs',effMin:85,effK:0.9,cut:false,cutV:4.2,cutTol:0.05,idle:false,idleMa:2,stab:false,pmax:false,pPct:70,voc:false,vocTol:10};
@@ -390,6 +408,17 @@ function drawCurves(){
  const ep=[];for(const h of src)if(h.S.panel.p>50)ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
  plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,Math.max(100,...ep.map(p=>p[1]))*1.05],series:[{c:'#17703f',pts:ep}],marks:[{y:100,c:'#c4ced4'}]});
 }
+function renderDis(){
+ const r=discharge(log,cfg.bat),el=$('dis'),cv=$('cvD');
+ const T={none:'La batería no se está descargando (corriente mayor que −2 mA). Conecta una carga y vuelve a pulsar.',short:'Hace falta al menos 1 min de descarga continua. Espera un poco y vuelve a pulsar.',flat:'La tensión no baja con este consumo: no hay tendencia que proyectar. Prueba con más carga o espera más tiempo.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
+ if(r.st!=='ok'){cv.style.display='none';setText(el,T[r.st]);return;}
+ const now=Date.now()/1000,x1=r.h*3600,pts=[];for(let k=0;k<=20;k++)pts.push([x1*k/20,r.v0+r.slope*x1*k/20]);
+ const df=v=>v===0?'ahora':(v>0?'+':'')+(Math.abs(v)>=7200?(v/3600).toFixed(1)+' h':tf(v));
+ setHTML(el,`<div class="est"><b>Tensión ahora ${fmt(r.v0,2)} V, bajando ${fmt(-r.slope*60000,1)} mV/min.</b> Por tendencia llegará a ${fmt(r.cut,2)} V (corte del BMS) en <b>${dur(r.h)}</b>.`+(r.hc!=null?` Por capacidad: <b>${dur(r.hc)}</b>.`:' <span class="note">Anota la capacidad en Ajustes para compararlo con la estimación por capacidad.</span>')+' <span class="note">La tendencia es lineal y la tensión cae más rápido cerca del final: el tiempo real suele ser menor.</span></div>');
+ cv.style.display='';
+ plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,series:[{c:COL.bat,pts:r.run.map(h=>[h.t-now,h.S.bat.v])},{c:COL.bat,dash:[6,4],pts}],marks:[{y:r.cut,c:'#a3246b'}]});
+}
+$('bDis').onclick=renderDis;
 $('mag').onchange=$('win').onchange=drawCurves;addEventListener('resize',()=>{if(view==='curves')drawCurves();});
 
 /* ---------- validación e informe ---------- */
