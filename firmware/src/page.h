@@ -77,6 +77,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
 .verdict{font:700 1.6rem var(--num);padding:.5rem .8rem;color:#fff;margin-bottom:.5rem;display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
 .verdict small{font:400 .85rem system-ui}
 .v-pass{background:var(--ok)}.v-fail{background:var(--bad)}.v-inc{background:var(--wn)}
+.est{border-left:4px solid var(--ba);background:#fff;padding:.5rem .8rem;margin:.6rem 0}.est:empty{display:none}
 .chip{font-weight:700}.chip.pass{color:var(--ok)}.chip.fail{color:var(--bad)}.chip.inc{color:var(--wn)}
 @media(max-width:36rem){.two{grid-template-columns:1fr}.nums div{font-size:1.9rem}}
 @media(prefers-reduced-motion:reduce){.split div{transition:none}}
@@ -97,6 +98,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <div class="split" id="split"><div class="none">Esperando datos…</div></div>
  <p class="cap" id="cap"></p>
  <div id="chs"></div>
+ <div id="est" role="status"></div>
  <h2 id="h_en">Energía de esta sesión</h2>
  <div class="tw" role="region" aria-labelledby="h_en" tabindex="0"><table><caption class="vh">Energía acumulada por canal</caption>
  <thead><tr><th scope="col">Canal</th><th scope="col">Wh</th><th scope="col">Ah</th><th scope="col">Pico (mW)</th></tr></thead><tbody id="en"></tbody></table></div>
@@ -125,6 +127,13 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
   <button type="button" class="b s" id="bSave">Guardar como preset</button><button type="button" class="b s" id="bDel">Eliminar preset</button></div>
  <p class="note" id="msg" role="status"></p>
  <label class="grid" style="display:block"><span class="note">Nombre del ensayo (aparece en el informe)</span><input type="text" data-k="test" placeholder="Ej. CN3791 con panel 6 V, jardín"></label>
+
+ <h2>Batería (para estimar la descarga)</h2>
+ <div class="grid">
+  <label>Capacidad (mAh)<input type="number" step="1" data-k="bat.mah"></label>
+  <label>Tensión de corte del BMS (V)<input type="number" step="0.01" data-k="bat.cutV"></label>
+ </div>
+ <p class="note">Estimación con una curva genérica de Li-ion 1S (tensión → carga restante). Es orientativa: otra química o una celda envejecida darán otro resultado.</p>
 
  <h2>Datos del panel (de su placa)</h2>
  <div class="grid">
@@ -231,6 +240,18 @@ function validate(log,cfg,oor){
 }
 //VALIDATE-END
 
+//ESTIMATE-BEGIN
+const SOC=[[3.0,0],[3.3,3],[3.4,6],[3.5,12],[3.6,25],[3.7,40],[3.8,55],[3.9,68],[4.0,80],[4.1,90],[4.2,100]]; // Li-ion 1S genérica, tensión en reposo → % de carga
+function soc(v){if(v<=SOC[0][0])return 0;if(v>=4.2)return 100;let j=1;while(SOC[j][0]<v)j++;const a=SOC[j-1],b=SOC[j];return a[1]+(b[1]-a[1])*(v-a[0])/(b[0]-a[0]);}
+// b:{mah,cutV}; v: V batería; i: mA (negativa = descarga); p: mW medios de descarga (>0). Devuelve {st, h?, lo?, hi?}
+function estimate(b,v,i,p){
+ if(!(i<-2)||!(p>0))return{st:'idle'};
+ if(!(b&&b.mah>0))return{st:'nocap'};
+ const cut=b.cutV>0?b.cutV:3;
+ if(v<=cut)return{st:'cut'};
+ const h=b.mah/1000*3.7*(soc(v)-soc(cut))/100*1000/p;
+ return{st:'ok',h,lo:h*0.8,hi:h*1.2};}
+//ESTIMATE-END
 /* ---------- ajustes y presets (solo en este navegador) ---------- */
 const CRIT0={eff:false,effMode:'abs',effMin:85,effK:0.9,cut:false,cutV:4.2,cutTol:0.05,idle:false,idleMa:2,stab:false,pmax:false,pPct:70,voc:false,vocTol:10};
 const BUILTIN={
@@ -240,6 +261,7 @@ const BUILTIN={
  custom:{name:'Personalizado',crit:{}}};
 const store={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d;}catch(e){return d;}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}}};
 let cfg=store.get('sck.cfg',null)||{preset:'cn3791',test:'',panel:{voc:'',isc:'',vmp:'',imp:'',pnom:''},irr:false,crit:{...CRIT0,...BUILTIN.cn3791.crit}};
+cfg.bat=cfg.bat||{mah:'',cutV:3};
 let users=store.get('sck.presets',{});
 const allPresets=()=>({...BUILTIN,...Object.fromEntries(Object.entries(users).map(([k,v])=>['u:'+k,v]))});
 function getK(path){return path.split('.').reduce((o,k)=>o&&o[k],cfg);}
@@ -248,7 +270,7 @@ function fillForm(){document.querySelectorAll('[data-k]').forEach(e=>{const v=ge
  $('pre').innerHTML=Object.entries(allPresets()).map(([k,p])=>`<option value="${k}">${p.name.replace(/</g,'&lt;')}</option>`).join('');$('pre').value=cfg.preset;}
 document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.k;if(!k)return;
  setK(k,e.target.type==='checkbox'?e.target.checked:e.target.type==='number'?(e.target.value===''?'':+e.target.value):e.target.value);
- store.set('sck.cfg',cfg);renderValidation();});
+ store.set('sck.cfg',cfg);renderValidation();renderEst();});
 $('pre').onchange=()=>{const p=allPresets()[$('pre').value];cfg.preset=$('pre').value;cfg.crit={...CRIT0,...p.crit};if(p.panel)cfg.panel={...p.panel};store.set('sck.cfg',cfg);fillForm();renderValidation();};
 $('bSave').onclick=()=>{const name=(cfg.test||'').trim();
  if(!name){$('msg').textContent='Escribe un nombre de ensayo y vuelve a guardar: ese nombre será el del preset.';document.querySelector('[data-k=test]').focus();return;}
@@ -296,11 +318,20 @@ async function tick(){
    log.push({t:now,S});if(log.length>LIM)log.splice(0,1000);
    if(prev&&now-prev.t<5){const dt=now-prev.t;for(const k of K){const p=(S[k].p+prev.S[k].p)/2,i=(S[k].i+prev.S[k].i)/2;
      E[k].mwh+=p*dt/3600;E[k].mah+=i*dt/3600;E[k].pk=Math.max(E[k].pk,S[k].p);if(k==='bat')E.chg+=Math.max(p,0)*dt/3600;}}
-   prev={t:now,S};renderEnergy();renderSplit(S);$('diag').style.display='none';
+   prev={t:now,S};renderEnergy();renderSplit(S);renderEst();$('diag').style.display='none';
    if(view==='curves')drawCurves();
   }else{renderSplit(null);if(now-tDiag>5){diag();tDiag=now;}}
  }catch(e){failc++;$('cs').className='link';setText($('cs').children[1],'sin conexión');}
 }
+function dur(h){const m=Math.round(h*60);return m<1?'menos de 1 min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';}
+function renderEst(){
+ const el=$('est');if(!cur){setHTML(el,'');return;}
+ const now=Date.now()/1000;let n=0,si=0,sp=0;
+ for(let j=log.length-1;j>=0&&log[j].t>now-30;j--){n++;si+=log[j].S.bat.i;sp+=log[j].S.bat.p;}
+ const r=n?estimate(cfg.bat,cur.bat.v,si/n,-sp/n):{st:'idle'};
+ const T={idle:'',nocap:'La batería se está descargando. Anota su capacidad en Ajustes para estimar cuánto durará.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
+ setHTML(el,r.st==='ok'?`<div class="est"><b>La batería se descarga a ${fmt(-sp/n,0)} mW.</b> Tiempo estimado hasta el corte del BMS (${fmt(cfg.bat.cutV>0?cfg.bat.cutV:3,2)} V): <b>${dur(r.h)}</b> <span class="note">(entre ${dur(r.lo)} y ${dur(r.hi)}, a este ritmo)</span></div>`
+  :T[r.st]?`<div class="est">${T[r.st]}</div>`:'');}
 function renderSplit(S){
  const sp=$('split'),cap=$('cap');
  if(!S){sp.innerHTML='<div class="none">Sin lecturas del sensor</div>';cap.textContent='';return;}
