@@ -66,15 +66,6 @@ static uint32_t snapshot(meter::Reading* out) {
 }
 
 // Diagnóstico I2C: dispositivos presentes y estado del INA3221.
-// Registro por USB: una fila CSV por segundo, independiente de la red WiFi.
-static void serial_row() {
-  meter::Reading r[meter::N_CH];
-  snapshot(r);
-  char b[256];
-  meter::csv_row(b, sizeof b, r, millis());
-  Serial.print(b);
-}
-
 static void handle_diag() {
   char buf[256];
   int n = snprintf(buf, sizeof buf, "{\"fw\":\"%s\",\"addr\":%u,\"id\":%u,\"err\":%d,\"configured\":%s,\"scan\":[",
@@ -132,12 +123,10 @@ static void handle_nojs() {
 }
 
 void setup() {
-  Serial.begin(115200);
   Wire.begin(4, 5);  // SDA=GPIO4 (D2), SCL=GPIO5 (D1)
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
   wm.setConnectTimeout(20);
-  wm.setConfigPortalTimeout(30);  // sin WiFi, el portal se cierra y el registro por USB arranca igualmente
   wm.autoConnect("PowerMeter-Setup");
   MDNS.begin("powermeter");
 
@@ -148,15 +137,11 @@ void setup() {
   server.on("/api/diag", handle_diag);
   server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
   server.begin();
-  Serial.printf("\n# shunt_ohm=%.2f,fw=%s\n%s", meter::SHUNT_OHM, FW, meter::CSV_HEADER);  // las filas de datos son «dígitos,…»
-  Serial.println(WiFi.localIP());
 }
 
 void loop() {
   static uint32_t t = 0;
   if (millis() - t >= SAMPLE_MS) { t = millis(); sample(); }
-  static uint32_t ts = 0;
-  if (millis() - ts >= 1000) { ts = millis(); serial_row(); }
   server.handleClient();
   MDNS.update();
 }
