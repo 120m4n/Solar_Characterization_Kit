@@ -73,12 +73,27 @@ Si la página no carga desde un ordenador pero la placa responde a `ping`, en ma
 
 `status` ∈ `ok`, `out_of_range`, `unavailable`. La sesión (gráficas, energía, CSV, informe) vive en el navegador: al recargar la página se pierde.
 
+## Análisis offline
+
+`analysis/analyze.py` (Python estándar, sin dependencias) lee el CSV que descarga la interfaz, o las filas de `/api/readings.txt` concatenadas, y calcula **Wh y Ah por canal**, la **eficiencia** y el **veredicto**. Aplica los mismos criterios que la interfaz y se comprueba contra su `validate()` real.
+
+```
+python3 analysis/analyze.py solar.csv --preset cn3791
+python3 analysis/analyze.py solar.csv --preset panel --voc 6.5 --pnom 3 --irr
+python3 analysis/analyze.py solar.csv --preset tp4056 --off idle --json
+```
+
+- `--preset`: `cn3791`, `tp4056`, `panel` o `custom`; `--on` / `--off` activan o desactivan criterios (`eff,cut,idle,stab,pmax,voc`) y hay una opción por cada umbral (`--eff-min`, `--cut-v`, …).
+- Una fila con algún `*_st` distinto de `ok` se descarta y cuenta como evento de estabilidad; un hueco de más de 5 s no se integra.
+- Código de salida: `0` PASS, `1` FAIL, `3` INCONCLUSO (`2` para errores de uso), útil en scripts.
+
 ## Pruebas
 
 ```
 cd firmware
 pio test -e native                 # lógica pura en C++ (Unity, requiere gcc)
 for f in test_js/*.test.js; do node $f; done   # validación, estimación de descarga, curvas
+cd .. && python3 -m pytest analysis             # análisis offline (la paridad con la interfaz necesita node)
 ```
 
 ## Estructura
@@ -89,6 +104,8 @@ firmware/src/page.h              interfaz web completa (HTML + JS embebido)
 firmware/lib/meter_logic/        conversiones y formato JSON/CSV, probado en el host
 firmware/test/                   pruebas Unity
 firmware/test_js/                pruebas de la lógica JS de la interfaz
+analysis/analyze.py               análisis offline del CSV (Wh/Ah, η, veredicto)
+analysis/test_analyze.py         pytest, con comparación contra el validate() de la interfaz
 docs/SPEC.md                     especificación, canales, CSV, criterios PASS/FAIL
 docs/hardware-baseline.md        cableado y validación con multímetro
 ```
@@ -104,7 +121,8 @@ Origen del firmware base: https://github.com/120m4n/ina_esp8266_meter (privado).
 - [ ] Confirmar con esas medidas los umbrales PASS/FAIL de `docs/SPEC.md`, hoy marcados como **[propuesta]**.
 
 **Análisis**
-- [ ] Script `analysis/` (Python) que lea el CSV y calcule Wh/Ah, η y el veredicto, con pruebas en pytest (requisito 2 de la SPEC). Hoy el veredicto solo se calcula en el navegador.
+- [x] Script `analysis/` (Python) que lee el CSV y calcula Wh/Ah, η y el veredicto, con pytest (requisito 2 de la SPEC).
+- [ ] Probar `analysis/analyze.py` con un CSV real de un ensayo (hoy solo con datos sintéticos).
 - [ ] Curva tensión → carga restante específica de la celda en vez de la genérica Li-ion 1S.
 - [ ] Hacer el escenario pesimista robusto a un pico espurio de una sola muestra.
 
