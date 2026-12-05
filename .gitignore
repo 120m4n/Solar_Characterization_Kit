@@ -6,3 +6,12 @@
 .claude/
 specs/
 .pio/
+
+# Privado, nunca commitear
+.env
+.env.*
+*.local
+platformio_override.ini
+.vscode/
+logs/
+*.csv
