@@ -263,21 +263,24 @@ function estimate(b,v,i,p){
  if(v<=cut)return{st:'cut'};
  const h=b.mah/1000*3.7*(soc(v)-soc(cut))/100*1000/p;
  return{st:'ok',h,lo:h*0.8,hi:h*1.2};}
-// Tendencia lineal de V en la última descarga continua (mín. 60 s, últimos 10 min). log:[{t,S}], b:{mah,cutV}.
-// Devuelve {st:'none'|'short'|'flat'|'cut'|'ok', h?, hc?, v0?, slope?, cut?, run?} ; h = horas hasta el corte por tendencia, hc = por capacidad.
+// V a partir de % de carga (inversa de soc()), para dibujar la caída de tensión proyectada.
+function vOf(p){if(p<=0)return SOC[0][0];if(p>=100)return 4.2;let j=1;while(SOC[j][1]<p)j++;const a=SOC[j-1],c=SOC[j];return a[0]+(c[0]-a[0])*(p-a[1])/(c[1]-a[1]);}
+// Descarga continua más reciente (hasta 1 h; la corta una muestra cargando a >2 mA o un hueco >30 s). b:{mah,cutV}.
+// Con picos de consumo muy breves: optimista = consumo base (mediana), probable = consumo medio, pesimista = consumo máximo sostenido.
+// sc = horas hasta el corte por capacidad en cada escenario. h = horas por tendencia de tensión, solo si la caída total supera 8 mV (resolución del INA3221).
+// Devuelve {st:'none'|'short'|'cut'|'nocap'|'ok', cut, v, span, po, pr, pp, sc, h, slope, v0, run}
 function discharge(log,b){
  const cut=b&&b.cutV>0?b.cutV:3;let run=[];
- for(let j=log.length-1;j>=0;j--){const h=log[j];if(h.S.bat.i>=-2||(run.length&&run[run.length-1].t-h.t>30))break;run.push(h);}
- if(!run.length)return{st:'none'};
- run.reverse();const t1=run[run.length-1].t;run=run.filter(h=>h.t>=t1-600);
- if(t1-run[0].t<60)return{st:'short'};
- const n=run.length,mt=run.reduce((a,h)=>a+h.t,0)/n,mv=run.reduce((a,h)=>a+h.S.bat.v,0)/n;
- let sxy=0,sxx=0;for(const h of run){sxy+=(h.t-mt)*(h.S.bat.v-mv);sxx+=(h.t-mt)**2;}
- const slope=sxy/sxx,v0=mv+slope*(t1-mt);
- if(!(slope<0))return{st:'flat'};
- if(v0<=cut)return{st:'cut'};
- const ia=run.reduce((a,h)=>a+h.S.bat.i,0)/n,pa=-run.reduce((a,h)=>a+h.S.bat.p,0)/n,e=estimate(b,v0,ia,pa);
- return{st:'ok',h:(v0-cut)/-slope/3600,hc:e.st==='ok'?e.h:null,v0,slope,cut,run};}
+ for(let j=log.length-1;j>=0;j--){const q=log[j];if(q.S.bat.i>2||(run.length&&run[run.length-1].t-q.t>30))break;run.push(q);}
+ run.reverse();if(run.length)run=run.filter(q=>q.t>=run[run.length-1].t-3600);
+ const n=run.length;if(!n||run.reduce((a,q)=>a+q.S.bat.i,0)/n>=-2)return{st:'none'};
+ const t1=run[n-1].t,span=t1-run[0].t;if(span<60)return{st:'short'};
+ const v=run.map(q=>q.S.bat.v).sort((x,y)=>x-y)[n>>1];if(v<=cut)return{st:'cut'};
+ const ps=run.map(q=>Math.max(0,-q.S.bat.p)).sort((x,y)=>x-y),po=Math.max(ps[n>>1],0.5),pp=Math.max(ps[n-1],po),pr=Math.min(pp,Math.max(po,ps.reduce((a,x)=>a+x,0)/n));
+ const mt=run.reduce((a,q)=>a+q.t,0)/n,mv=run.reduce((a,q)=>a+q.S.bat.v,0)/n;let sxy=0,sxx=0;for(const q of run){sxy+=(q.t-mt)*(q.S.bat.v-mv);sxx+=(q.t-mt)**2;}
+ const slope=sxy/sxx,v0=mv+slope*(t1-mt),ht=slope<0&&-slope*span>=0.008&&v0>cut?(v0-cut)/-slope/3600:null;
+ let sc=null;if(b&&b.mah>0){const mwh=b.mah*3.7*(soc(v)-soc(cut))/100;sc={opt:mwh/po,prob:mwh/pr,pes:mwh/pp};}
+ return{st:sc||ht!=null?'ok':'nocap',cut,v,span,po,pr,pp,sc,h:ht,slope,v0,run};}
 //ESTIMATE-END
 //CURVES-BEGIN
 // Reduce a ≤n puntos promediando cubos de igual tamaño (conserva la forma de series temporales).
@@ -368,7 +371,7 @@ async function tick(){
   }else{renderSplit(null);if(now-tDiag>5){diag();tDiag=now;}}
  }catch(e){failc++;$('cs').className='link';setText($('cs').children[1],'sin conexión');}
 }
-function dur(h){const m=Math.round(h*60);return m<1?'menos de 1 min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';}
+function dur(h){if(h>999)return'más de 999 h';const m=Math.round(h*60);return m<1?'menos de 1 min':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';}
 function renderEst(){
  const el=$('est');if(!cur){setHTML(el,'');return;}
  const now=Date.now()/1000;let n=0,si=0,sp=0;
@@ -449,13 +452,21 @@ function drawRest(){
 }
 function renderDis(){
  const r=discharge(log,cfg.bat),el=$('dis'),cv=$('cvD');
- const T={none:'La batería no se está descargando (corriente mayor que −2 mA). Conecta una carga y vuelve a pulsar.',short:'Hace falta al menos 1 min de descarga continua. Espera un poco y vuelve a pulsar.',flat:'La tensión no baja con este consumo: no hay tendencia que proyectar. Prueba con más carga o espera más tiempo.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
- if(r.st!=='ok'){cv.style.display='none';setText(el,T[r.st]);return;}
- const now=Date.now()/1000,x1=r.h*3600,pts=[];for(let k=0;k<=20;k++)pts.push([x1*k/20,r.v0+r.slope*x1*k/20]);
+ const T={none:'La batería no se está descargando (corriente media mayor que −2 mA). Conecta una carga y vuelve a pulsar.',short:'Hace falta al menos 1 min de descarga continua. Espera un poco y vuelve a pulsar.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
+ if(T[r.st]){cv.style.display='none';setText(el,T[r.st]);return;}
+ let h=`<div class="est"><b>Descarga de ${dur(r.span/3600)}: consumo base ${fmt(r.po,0)} mW, medio ${fmt(r.pr,0)} mW, pico ${fmt(r.pp,0)} mW.</b> `;
+ h+=r.sc?`Tiempo hasta el corte del BMS (${fmt(r.cut,2)} V): <b>optimista ${dur(r.sc.opt)}</b> (solo el consumo base), <b>probable ${dur(r.sc.prob)}</b> (consumo medio, con los picos) y <b>pesimista ${dur(r.sc.pes)}</b> (el consumo máximo sostenido).`:'Anota la capacidad en Ajustes para proyectar los tres escenarios.';
+ if(r.h!=null)h+=` Por tendencia de la tensión (${fmt(-r.slope*60000,1)} mV/min): ${dur(r.h)}.`;
+ setHTML(el,h+' <span class="note">En la gráfica: optimista a rayas largas (verde), probable continua (azul), pesimista a puntos (rojo). Orientativo: curva genérica de Li-ion 1S y consumos medidos en esta sesión.</span></div>');
+ if(!r.sc&&r.h==null){cv.style.display='none';return;}
+ const now=Date.now()/1000,ser=[{c:COL.bat,pts:r.run.map(q=>[q.t-now,q.S.bat.v])}];let x1;
+ if(r.sc){x1=Math.min(r.sc.opt,4*r.sc.prob)*3600;const s0=soc(r.v),s1=soc(r.cut);
+  const proj=(hh,c,d)=>{const tm=Math.min(hh*3600,x1),pts=[];for(let k=0;k<=24;k++){const t=tm*k/24;pts.push([t,vOf(s0-(s0-s1)*t/(hh*3600))]);}return{c,dash:d,pts};};
+  ser.push(proj(r.sc.opt,'#17703f',[10,5]),proj(r.sc.prob,COL.bat,[]),proj(r.sc.pes,'#bf2229',[2,4]));
+ }else{x1=r.h*3600;const pts=[];for(let k=0;k<=20;k++)pts.push([x1*k/20,r.v0+r.slope*x1*k/20]);ser.push({c:COL.bat,dash:[6,4],pts});}
  const df=v=>v===0?'ahora':(v>0?'+':'')+(Math.abs(v)>=7200?(v/3600).toFixed(1)+' h':tf(v));
- setHTML(el,`<div class="est"><b>Tensión ahora ${fmt(r.v0,2)} V, bajando ${fmt(-r.slope*60000,1)} mV/min.</b> Por tendencia llegará a ${fmt(r.cut,2)} V (corte del BMS) en <b>${dur(r.h)}</b>.`+(r.hc!=null?` Por capacidad: <b>${dur(r.hc)}</b>.`:' <span class="note">Anota la capacidad en Ajustes para compararlo con la estimación por capacidad.</span>')+' <span class="note">La tendencia es lineal y la tensión cae más rápido cerca del final: el tiempo real suele ser menor.</span></div>');
  cv.style.display='';
- plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,gap:Infinity,series:[{c:COL.bat,pts:r.run.map(h=>[h.t-now,h.S.bat.v])},{c:COL.bat,dash:[6,4],pts}],marks:[{y:r.cut,c:'#a3246b'}]});
+ plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,gap:Infinity,series:ser,marks:[{y:r.cut,c:'#a3246b'}]});
 }
 $('bDis').onclick=renderDis;
 function drawBat(now,w,src,span,W){
