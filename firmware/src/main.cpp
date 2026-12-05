@@ -9,6 +9,7 @@
 
 static uint8_t ina_addr = 0x40;  // se autodetecta en 0x40..0x43 (A0 a GND/VS/SDA/SCL)
 static const uint32_t SAMPLE_MS = 250;
+static const uint32_t KEEPALIVE_MS = 12000;  // 10-15 s
 static const char* FW = "0.2.0";
 static const uint16_t INA_CFG = 0x7527;  // 3 canales, promedio 16, 1.1 ms, continuo
 
@@ -122,12 +123,23 @@ static void handle_nojs() {
   server.send(200, "text/html", buf);
 }
 
+// Tráfico mínimo hacia la puerta de enlace (p. ej. un iPhone como punto de acceso) para que no cierre
+// el enlace por inactividad. Un datagrama UDP de 1 byte al puerto "discard"; no espera respuesta.
+static void keepalive() {
+  static WiFiUDP udp;
+  if (WiFi.status() != WL_CONNECTED) return;
+  udp.beginPacket(WiFi.gatewayIP(), 9);
+  udp.write('.');
+  udp.endPacket();
+}
+
 void setup() {
   Wire.begin(4, 5);  // SDA=GPIO4 (D2), SCL=GPIO5 (D1)
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
   wm.setConnectTimeout(20);
   wm.autoConnect("PowerMeter-Setup");
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
   MDNS.begin("powermeter");
 
   server.on("/", []() { server.send_P(200, "text/html", PAGE); });
@@ -142,6 +154,8 @@ void setup() {
 void loop() {
   static uint32_t t = 0;
   if (millis() - t >= SAMPLE_MS) { t = millis(); sample(); }
+  static uint32_t tk = 0;
+  if (millis() - tk >= KEEPALIVE_MS) { tk = millis(); keepalive(); }
   server.handleClient();
   MDNS.update();
 }

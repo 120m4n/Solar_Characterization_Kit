@@ -57,6 +57,7 @@ pio run -t upload        # compilar y grabar (mantén pulsado FLASH si tu placa 
 
 1. En el primer arranque, la placa crea la red WiFi **`PowerMeter-Setup`** (portal WiFiManager). Conéctate, abre `192.168.4.1`, elige tu red e introduce la clave. Se guarda en la flash de la placa, **no en el repositorio**.
 2. El ESP8266 solo usa **2,4 GHz**. Con una red de 5 GHz no se conecta.
+   La placa mantiene la radio siempre activa (`WIFI_NONE_SLEEP`) y envía un datagrama UDP a la puerta de enlace cada 12 s. Así un punto de acceso móvil, como un iPhone, no la da de baja por inactividad. Esto sube el consumo de la radio.
 3. Abre **http://powermeter.local/** (mDNS) o la IP que le dé tu router.
 
 Si la página no carga desde un ordenador pero la placa responde a `ping`, en macOS comprueba que el navegador tenga permiso en *Ajustes del Sistema → Privacidad y seguridad → Red local*.
