@@ -70,7 +70,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
 .note{font-size:.8rem;color:var(--mu)}
 /* curvas */
 .cv{display:block;width:100%;height:15rem;background:#fff;border:1px solid var(--rule)}
-.cv.s{height:13rem}
+.cv.s{height:13rem}.cv{touch-action:pan-y}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
 .leg{display:flex;gap:1rem;font-size:.85rem;color:var(--mu)}.leg b{display:inline-block;width:1.6rem;height:0;margin-right:.35rem;vertical-align:.3rem}
 /* veredicto */
@@ -99,9 +99,6 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <p class="cap" id="cap"></p>
  <div id="chs"></div>
  <div id="est" role="status"></div>
- <div class="row"><button type="button" class="b" id="bDis">Analizar curva de descarga</button></div>
- <div id="dis" role="status"></div>
- <canvas class="cv s" id="cvD" style="display:none" role="img" aria-label="Tensión de la batería medida y proyectada hasta la tensión de corte"></canvas>
  <h2 id="h_en">Energía de esta sesión</h2>
  <div class="tw" role="region" aria-labelledby="h_en" tabindex="0"><table><caption class="vh">Energía acumulada por canal</caption>
  <thead><tr><th scope="col">Canal</th><th scope="col">Wh</th><th scope="col">Ah</th><th scope="col">Pico (mW)</th></tr></thead><tbody id="en"></tbody></table></div>
@@ -111,17 +108,29 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
 <div id="v_curves" role="tabpanel" aria-labelledby="t_curves" hidden>
  <h2>Evolución en el tiempo</h2>
  <div class="row">
-  <select id="mag" aria-label="Magnitud"><option value="p">Potencia (mW)</option><option value="i">Corriente (mA)</option><option value="v">Tensión (V)</option></select>
   <select id="win" aria-label="Ventana"><option value="60">1 min</option><option value="300" selected>5 min</option><option value="1800">30 min</option><option value="0">Toda la sesión</option></select>
-  <span class="leg"><span><b style="border-top:3px solid var(--pa)"></b>Panel (continua)</span><span><b style="border-top:3px dashed var(--ba)"></b>Batería (rayas)</span><span><b style="border-top:3px dotted var(--lo)"></b>Carga (puntos)</span></span>
+  <button type="button" class="b s" id="bPause" aria-pressed="false">Pausar</button>
  </div>
- <canvas class="cv" id="cvT" role="img" aria-label="Gráfica de las tres señales en el tiempo"></canvas>
+ <div id="tcs"></div>
+ <p class="note" id="tip">Pasa el cursor o toca cualquiera de las gráficas para leer los valores de las tres (con el teclado, las flechas ← →). Pausa para congelarlas.</p>
  <h2>Curvas del panel</h2>
- <p class="note" id="mpp">Varía la carga del panel para recorrer la curva. Cada punto es una lectura de esta sesión.</p>
+ <p class="note" id="mpp">Varía la carga del panel para recorrer la curva. Cada punto es una lectura de la ventana elegida; los más opacos son los más recientes.</p>
  <div class="two"><canvas class="cv s" id="cvIV" role="img" aria-label="Corriente frente a tensión del panel"></canvas><canvas class="cv s" id="cvPV" role="img" aria-label="Potencia frente a tensión del panel"></canvas></div>
+ <h2>Descarga de la batería</h2>
+ <div class="row"><button type="button" class="b" id="bDis">Analizar curva de descarga</button></div>
+ <div id="dis" role="status"></div>
+ <canvas class="cv s" id="cvD" style="display:none" role="img" aria-label="Tensión de la batería medida y proyectada hasta la tensión de corte"></canvas>
+ <h2>Resistencia interna de la batería</h2>
+ <p class="note" id="rint">Tensión de la batería frente a su corriente en la ventana elegida.</p>
+ <canvas class="cv s" id="cvR" role="img" aria-label="Tensión frente a corriente de la batería con su recta de ajuste"></canvas>
+ <h2>Energía acumulada (Wh)</h2>
+ <p class="note">Desde el inicio de la sesión. Positiva = entra energía por ese canal; en la batería, negativa = se descarga.</p>
+ <canvas class="cv s" id="cvW" role="img" aria-label="Energía acumulada por canal en el tiempo"></canvas>
  <h2>Eficiencia del controlador</h2>
  <p class="note">Potencia que llega a batería y carga, dividida entre la del panel. Solo se dibuja con más de 50 mW de panel.</p>
  <canvas class="cv s" id="cvE" role="img" aria-label="Eficiencia en el tiempo"></canvas>
+ <h2>Exportar gráficas</h2>
+ <div class="row" id="png"></div><span class="note" id="pngm" role="status"></span>
 </div>
 
 <div id="v_setup" role="tabpanel" aria-labelledby="t_setup" hidden>
@@ -270,6 +279,24 @@ function discharge(log,b){
  const ia=run.reduce((a,h)=>a+h.S.bat.i,0)/n,pa=-run.reduce((a,h)=>a+h.S.bat.p,0)/n,e=estimate(b,v0,ia,pa);
  return{st:'ok',h:(v0-cut)/-slope/3600,hc:e.st==='ok'?e.h:null,v0,slope,cut,run};}
 //ESTIMATE-END
+//CURVES-BEGIN
+// Reduce a ≤n puntos promediando cubos de igual tamaño (conserva la forma de series temporales).
+function bucket(pts,n){const k=Math.ceil(pts.length/n);if(k<=1)return pts;const o=[];
+ for(let j=0;j<pts.length;j+=k){let a=0,b=0,m=0;for(let q=j;q<j+k&&q<pts.length;q++){a+=pts[q][0];b+=pts[q][1];m++;}o.push([a/m,b/m]);}return o;}
+// Para nubes de puntos: 1 de cada k, sin promediar (no inventa puntos fuera de la nube).
+function stride(pts,n){const k=Math.ceil(pts.length/n);return k<=1?pts:pts.filter((_,j)=>j%k===0);}
+// Resistencia interna: pendiente de V frente a I (mA). {st:'few'|'flat'|'noisy'|'ok', r (Ω), v0 (V a I=0), r2, lo, hi}
+function rint(pts){const n=pts.length;if(n<20)return{st:'few'};
+ let mi=0,mv=0;for(const p of pts){mi+=p[0];mv+=p[1];}mi/=n;mv/=n;
+ let sxy=0,sxx=0,syy=0,lo=Infinity,hi=-Infinity;
+ for(const p of pts){const a=p[0]-mi,b=p[1]-mv;sxy+=a*b;sxx+=a*a;syy+=b*b;if(p[0]<lo)lo=p[0];if(p[0]>hi)hi=p[0];}
+ if(hi-lo<20||!sxx)return{st:'flat'};
+ const m=sxy/sxx,r2=syy?sxy*sxy/(sxx*syy):0;
+ if(!(m>0)||r2<0.5)return{st:'noisy',r2};
+ return{st:'ok',r:m*1000,v0:mv-m*mi,r2,lo,hi};}
+// Energía acumulada (Wh) del canal k: integral trapezoidal, ignorando huecos de más de 5 s.
+function cumWh(log,k){let e=0;const o=[];for(let j=0;j<log.length;j++){if(j){const a=log[j-1],b=log[j],dt=b.t-a.t;if(dt<5)e+=(a.S[k].p+b.S[k].p)/2*dt/3600000;}o.push([log[j].t,e]);}return o;}
+//CURVES-END
 /* ---------- ajustes y presets (solo en este navegador) ---------- */
 const CRIT0={eff:false,effMode:'abs',effMin:85,effK:0.9,cut:false,cutV:4.2,cutTol:0.05,idle:false,idleMa:2,stab:false,pmax:false,pPct:70,voc:false,vocTol:10};
 const BUILTIN={
@@ -337,7 +364,7 @@ async function tick(){
    if(prev&&now-prev.t<5){const dt=now-prev.t;for(const k of K){const p=(S[k].p+prev.S[k].p)/2,i=(S[k].i+prev.S[k].i)/2;
      E[k].mwh+=p*dt/3600;E[k].mah+=i*dt/3600;E[k].pk=Math.max(E[k].pk,S[k].p);if(k==='bat')E.chg+=Math.max(p,0)*dt/3600;}}
    prev={t:now,S};renderEnergy();renderSplit(S);renderEst();$('diag').style.display='none';
-   if(view==='curves')drawCurves();
+   if(view==='curves'&&!paused)redraw();
   }else{renderSplit(null);if(now-tDiag>5){diag();tDiag=now;}}
  }catch(e){failc++;$('cs').className='link';setText($('cs').children[1],'sin conexión');}
 }
@@ -372,31 +399,42 @@ function nice(r){const e=Math.pow(10,Math.floor(Math.log10(r))),f=r/e;return(f<=
 function ext(series,ax){let a=Infinity,b=-Infinity;for(const s of series)for(const p of s.pts){if(p[ax]<a)a=p[ax];if(p[ax]>b)b=p[ax];}return a===Infinity?[0,1]:[a,b];}
 function plot(cv,o){
  const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*dpr;cv.height=H*dpr;
- const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.font='11px system-ui';
+ const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.font='11px system-ui';c.fillStyle='#fff';c.fillRect(0,0,W,H);
  let[x0,x1]=o.xr||ext(o.series,0),[y0,y1]=o.yr||ext(o.series,1);
  const mr=o.minR||1;if(y1-y0<mr){const m=(y0+y1)/2;y0=m-mr/2;y1=m+mr/2;}if(x1-x0<1)x1=x0+1;
  if(!o.yr){const p=(y1-y0)*.08;y0-=p;y1+=p;if(o.y0&&y0<0&&ext(o.series,1)[0]>=0)y0=0;}
- const st=nice((y1-y0)/4),yl=Math.ceil(y0/st)*st,L=48,R=8,T=8,B=20,X=v=>L+(v-x0)/(x1-x0)*(W-L-R),Y=v=>H-B-(v-y0)/(y1-y0)*(H-B-T);
+ const G=o.gap==null?3:o.gap,st=nice((y1-y0)/4),yl=Math.ceil(y0/st)*st,L=48,R=8,T=8,B=20,X=v=>L+(v-x0)/(x1-x0)*(W-L-R),Y=v=>H-B-(v-y0)/(y1-y0)*(H-B-T);cv._g={L,R,W,x0,x1};
  c.fillStyle='#566574';c.strokeStyle='#dfe5e3';c.lineWidth=1;c.textAlign='right';
  const dec=Math.max(0,-Math.floor(Math.log10(st)+1e-9));
  for(let v=yl;v<=y1+st*1e-6;v+=st){const y=Math.round(Y(v))+.5;c.beginPath();c.moveTo(L,y);c.lineTo(W-R,y);c.stroke();c.fillText(v.toFixed(dec),L-5,y+4);}
- const xs=nice((x1-x0)/5);c.textAlign='center';
- for(let v=Math.ceil(x0/xs)*xs;v<=x1+1e-9;v+=xs){const x=Math.round(X(v))+.5;c.beginPath();c.moveTo(x,T);c.lineTo(x,H-B);c.stroke();c.fillText(o.xf?o.xf(v):v.toFixed(0),x,H-5);}
+ const xs=nice((x1-x0)/5);
+ for(let v=Math.ceil(x0/xs)*xs;v<=x1+1e-9;v+=xs){const x=Math.round(X(v))+.5;c.beginPath();c.moveTo(x,T);c.lineTo(x,H-B);c.stroke();c.textAlign=x>W-22?'right':'center';c.fillText(o.xf?o.xf(v):v.toFixed(0),x,H-5);}
  c.strokeStyle='#101c2c';c.beginPath();c.moveTo(L+.5,T);c.lineTo(L+.5,H-B+.5);c.lineTo(W-R,H-B+.5);c.stroke();
- c.setLineDash([5,4]);for(const l of o.marks||[]){c.strokeStyle=l.c;c.beginPath();
+ c.setLineDash([5,4]);for(const l of o.marks||[]){if(l.x!=null?(X(l.x)<L||X(l.x)>W-R):(Y(l.y)<T||Y(l.y)>H-B))continue;c.strokeStyle=l.c;c.beginPath();
   if(l.x!=null){const x=X(l.x);c.moveTo(x,T);c.lineTo(x,H-B);}else{const y=Y(l.y);c.moveTo(L,y);c.lineTo(W-R,y);}c.stroke();}c.setLineDash([]);
  for(const s of o.series){c.strokeStyle=s.c;c.fillStyle=s.c;
-  if(s.dots){c.globalAlpha=.45;for(const p of s.pts){c.beginPath();c.arc(X(p[0]),Y(p[1]),2.4,0,6.3);c.fill();}c.globalAlpha=1;}
-  else{c.lineWidth=2;c.setLineDash(s.dash||[]);c.beginPath();let pen=false,lx=null;for(const p of s.pts){if(lx!=null&&p[0]-lx>3)pen=false;lx=p[0];const x=X(p[0]),y=Y(p[1]);pen?c.lineTo(x,y):c.moveTo(x,y);pen=true;}c.stroke();c.setLineDash([]);}}
+  if(s.dots){for(const p of s.pts){c.globalAlpha=p[2]==null?.45:.15+.75*p[2];c.beginPath();c.arc(X(p[0]),Y(p[1]),2.4,0,6.3);c.fill();}c.globalAlpha=1;}
+  else{c.lineWidth=2;c.setLineDash(s.dash||[]);c.beginPath();let pen=false,lx=null;for(const p of s.pts){if(lx!=null&&p[0]-lx>G)pen=false;lx=p[0];const x=X(p[0]),y=Y(p[1]);pen?c.lineTo(x,y):c.moveTo(x,y);pen=true;}c.stroke();c.setLineDash([]);}}
  if(o.ring){const x=X(o.ring[0]),y=Y(o.ring[1]);c.strokeStyle='#101c2c';c.lineWidth=2;c.beginPath();c.arc(x,y,7,0,6.3);c.stroke();}
 }
 const tf=v=>v===0?'ahora':Math.abs(v)>=120?Math.round(v/60)+' min':Math.round(v)+' s';
-function drawCurves(){
- const now=Date.now()/1000,w=+$('win').value,m=$('mag').value;
- const src=w?log.filter(h=>h.t>=now-w):log,first=src.length?src[0].t:now,span=w||Math.max(now-first,10);
- plot($('cvT'),{xr:[-span,0],xf:tf,minR:{p:10,i:2,v:0.1}[m],series:K.map(k=>({c:COL[k],dash:DASH[k],pts:src.map(h=>[h.t-now,h.S[k][m]])}))});
- const pv=log.map(h=>[h.S.panel.v,h.S.panel.i]),pw=log.map(h=>[h.S.panel.v,h.S.panel.p]);
- let mp=null;for(const h of log)if(!mp||h.S.panel.p>mp.p)mp={p:h.S.panel.p,v:h.S.panel.v,i:h.S.panel.i};
+let paused=null,curAbs=null,tSec=0,rq=0;const U={p:'mW',i:'mA',v:'V'},mg=k=>$('mag_'+k).value;
+$('tcs').innerHTML=K.map(k=>`<div class="row"><h3 style="color:${COL[k]};margin:0">${NAME[k]}</h3><select id="mag_${k}" aria-label="Magnitud de ${NAME[k]}"><option value="p">Potencia (mW)</option><option value="v">Tensión (V)</option><option value="i">Corriente (mA)</option></select></div><canvas class="cv" id="cvT_${k}" tabindex="0" role="img" aria-label="Gráfica de ${NAME[k]} en el tiempo"></canvas>`).join('');
+const nowT=()=>paused||Date.now()/1000;
+function ctx(){const now=nowT(),w=+$('win').value,src=log.filter(h=>h.t<=now&&(!w||h.t>=now-w));
+ return{now,w,src,span:w||Math.max(now-(src.length?src[0].t:now),10)};}
+function drawT(){
+ const{now,src,span}=ctx();
+ for(const k of K){const cv=$('cvT_'+k),m=mg(k),W=cv.clientWidth||600,marks=[{y:0,c:'#8c99a4'}];
+  if(curAbs!=null)marks.push({x:curAbs-now,c:'#101c2c'});
+  plot(cv,{xr:[-span,0],xf:tf,minR:{p:10,i:2,v:0.1}[m],gap:Math.max(3,3*span/W),marks,series:[{c:COL[k],pts:bucket(src.map(h=>[h.t-now,h.S[k][m]]),W)}]});}}
+// Las gráficas lentas (panel, batería, energía, eficiencia) se repintan como mucho cada 2 s, salvo que se fuerce.
+function drawCurves(full){drawT();if(!full&&Date.now()-tSec<2000)return;tSec=Date.now();drawRest();}
+function drawRest(){
+ const{now,w,src,span}=ctx(),W=$('cvIV').clientWidth||300,age=h=>(h.t-src[0].t)/Math.max(now-src[0].t,1),l=src[src.length-1];
+ if(l)for(const k of K)$('cvT_'+k).setAttribute('aria-label','Gráfica de '+NAME[k]+' en el tiempo. Último valor: '+fmt(l.S[k][mg(k)],mg(k)==='v'?3:1)+' '+U[mg(k)]);
+ const pv=stride(src.map(h=>[h.S.panel.v,h.S.panel.i,age(h)]),400),pw=stride(src.map(h=>[h.S.panel.v,h.S.panel.p,age(h)]),400);
+ let mp=null;for(const h of src)if(!mp||h.S.panel.p>mp.p)mp={p:h.S.panel.p,v:h.S.panel.v,i:h.S.panel.i};
  const P=cfg.panel,mi=[],mp2=[];
  if(has(P.voc)){mi.push({x:P.voc,c:'#566574'});mp2.push({x:P.voc,c:'#566574'});}
  if(has(P.vmp)){mi.push({x:P.vmp,c:'#17703f'});mp2.push({x:P.vmp,c:'#17703f'});}
@@ -406,7 +444,8 @@ function drawCurves(){
  plot($('cvPV'),{xf:v=>v.toFixed(1)+' V',minR:20,y0:1,marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
  $('mpp').textContent=mp&&mp.p>1?'Máxima potencia medida: '+fmt(mp.p,0)+' mW a '+fmt(mp.v,2)+' V y '+fmt(mp.i,0)+' mA'+(pn?' · nominal '+fmt(pn,0)+' mW ('+fmt(mp.p/pn*100,0)+' %)':'')+'. Las líneas punteadas son los datos de la placa.':'Varía la carga del panel para recorrer la curva. Cada punto es una lectura de esta sesión.';
  const ep=[];for(const h of src)if(h.S.panel.p>50)ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
- plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,Math.max(100,...ep.map(p=>p[1]))*1.05],series:[{c:'#17703f',pts:ep}],marks:[{y:100,c:'#c4ced4'}]});
+ plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,Math.max(100,...ep.map(p=>p[1]))*1.05],gap:Math.max(3,3*span/W),series:[{c:'#17703f',pts:bucket(ep,W)}],marks:[{y:100,c:'#c4ced4'}]});
+ drawBat(now,w,src,span,W);
 }
 function renderDis(){
  const r=discharge(log,cfg.bat),el=$('dis'),cv=$('cvD');
@@ -416,10 +455,34 @@ function renderDis(){
  const df=v=>v===0?'ahora':(v>0?'+':'')+(Math.abs(v)>=7200?(v/3600).toFixed(1)+' h':tf(v));
  setHTML(el,`<div class="est"><b>Tensión ahora ${fmt(r.v0,2)} V, bajando ${fmt(-r.slope*60000,1)} mV/min.</b> Por tendencia llegará a ${fmt(r.cut,2)} V (corte del BMS) en <b>${dur(r.h)}</b>.`+(r.hc!=null?` Por capacidad: <b>${dur(r.hc)}</b>.`:' <span class="note">Anota la capacidad en Ajustes para compararlo con la estimación por capacidad.</span>')+' <span class="note">La tendencia es lineal y la tensión cae más rápido cerca del final: el tiempo real suele ser menor.</span></div>');
  cv.style.display='';
- plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,series:[{c:COL.bat,pts:r.run.map(h=>[h.t-now,h.S.bat.v])},{c:COL.bat,dash:[6,4],pts}],marks:[{y:r.cut,c:'#a3246b'}]});
+ plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,gap:Infinity,series:[{c:COL.bat,pts:r.run.map(h=>[h.t-now,h.S.bat.v])},{c:COL.bat,dash:[6,4],pts}],marks:[{y:r.cut,c:'#a3246b'}]});
 }
 $('bDis').onclick=renderDis;
-$('mag').onchange=$('win').onchange=drawCurves;addEventListener('resize',()=>{if(view==='curves')drawCurves();});
+function drawBat(now,w,src,span,W){
+ const ip=src.map(h=>[h.S.bat.i,h.S.bat.v]),r=rint(ip),ser=[{c:COL.bat,dots:true,pts:stride(ip,400)}];
+ if(r.st==='ok')ser.push({c:'#101c2c',pts:[[r.lo,r.v0+r.r/1000*r.lo],[r.hi,r.v0+r.r/1000*r.hi]]});
+ plot($('cvR'),{xf:v=>Math.round(v*10)/10+' mA',minR:0.05,gap:Infinity,series:ser});
+ const T={few:'Faltan datos: se necesitan al menos 20 lecturas en la ventana.',flat:'La corriente de la batería casi no varía (menos de 20 mA de rango). Cambia la carga para poder medir la resistencia interna.',noisy:'La tensión no sigue una recta frente a la corriente (R² '+fmt(r.r2,2)+'): la deriva de carga o el ruido dominan. Prueba con escalones de carga más marcados.'};
+ setText($('rint'),r.st==='ok'?'Resistencia interna ≈ '+fmt(r.r,2)+' Ω · tensión en vacío ≈ '+fmt(r.v0,2)+' V (R² '+fmt(r.r2,2)+'). Orientativa: supone que la carga de la batería casi no cambia durante la medida.':T[r.st]);
+ const full=log.filter(h=>h.t<=now);
+ plot($('cvW'),{xr:[-span,0],xf:tf,minR:0.001,gap:Math.max(3,3*span/W),marks:[{y:0,c:'#8c99a4'}],series:K.map(k=>({c:COL[k],dash:DASH[k],pts:bucket(cumWh(full,k).filter(q=>!w||q[0]>=now-w).map(q=>[q[0]-now,q[1]]),W)}))});
+}
+const redraw=()=>rq||(rq=requestAnimationFrame(()=>{rq=0;drawCurves();}));
+// Cursor: lee los valores de la muestra más cercana (ratón, toque o flechas del teclado).
+function setCursor(abs){const{now,src}=ctx();let b=null;for(const h of src)if(!b||Math.abs(h.t-abs)<Math.abs(b.t-abs))b=h;
+ curAbs=b&&b.t;setText($('tip'),b?tf(b.t-now)+' · '+K.map(k=>NAME[k]+' '+fmt(b.S[k][mg(k)],mg(k)==='v'?3:1)+' '+U[mg(k)]).join(' · '):'Sin datos en la ventana.');drawT();}
+for(const k of K){const cv=$('cvT_'+k);
+ const atX=e=>{const g=cv._g;if(!g)return;const px=Math.min(Math.max(e.clientX-cv.getBoundingClientRect().left,g.L),g.W-g.R);setCursor(nowT()+g.x0+(px-g.L)/(g.W-g.L-g.R)*(g.x1-g.x0));};
+ cv.addEventListener('pointermove',atX);cv.addEventListener('pointerdown',atX);
+ cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){curAbs=null;drawT();}});
+ cv.addEventListener('keydown',e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(!d)return;e.preventDefault();const{now,span}=ctx();setCursor((curAbs==null?now:curAbs)+d*span/50);});}
+$('bPause').onclick=()=>{paused=paused?null:Date.now()/1000;$('bPause').textContent=paused?'Reanudar':'Pausar';$('bPause').setAttribute('aria-pressed',!!paused);drawCurves(true);};
+document.addEventListener('change',e=>{if(e.target.id&&e.target.id.startsWith('mag_'))drawCurves(true);});
+const PNG=[['cvT_panel','Panel'],['cvT_bat','Batería'],['cvT_load','Carga'],['cvIV','I-V panel'],['cvPV','P-V panel'],['cvD','Descarga'],['cvR','V-I batería'],['cvW','Energía'],['cvE','Eficiencia']];
+$('png').innerHTML=PNG.map(([id,n])=>`<button type="button" class="b s" data-png="${id}">${n}</button>`).join('');
+$('png').onclick=e=>{const id=e.target.dataset.png;if(!id)return;if(!$(id)._g){setText($('pngm'),'Esa gráfica aún no tiene datos.');return;}setText($('pngm'),'');
+ $(id).toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=id+'_'+stamp()+'.png';a.click();});};
+$('win').onchange=()=>drawCurves(true);addEventListener('resize',()=>{if(view==='curves')drawCurves(true);});
 
 /* ---------- validación e informe ---------- */
 let lastRes=null;
@@ -431,12 +494,12 @@ function renderValidation(){
  $('vstat').textContent=Math.round(r.stats.dur)+' s de datos · '+fmt(r.stats.wp/1000,3)+' Wh del panel';
  $('rows').textContent=log.length+' muestras';
 }
-$('bRep').onclick=()=>{const rep={fecha:new Date().toISOString(),ensayo:cfg.test,preset:cfg.preset,panel:cfg.panel,sol_fuerte:cfg.irr,criterios:cfg.crit,veredicto:lastRes.verdict,filas:lastRes.rows,medidas:lastRes.stats};
+$('bRep').onclick=()=>{const rep={fecha:new Date().toISOString(),ensayo:cfg.test,preset:cfg.preset,panel:cfg.panel,sol_fuerte:cfg.irr,criterios:cfg.crit,veredicto:lastRes.verdict,filas:lastRes.rows,medidas:lastRes.stats,graficas:Object.fromEntries(PNG.filter(([id])=>$(id)._g).map(([id])=>[id,$(id).toDataURL('image/png')]))};
  dl('informe_'+stamp()+'.json',JSON.stringify(rep,null,1),'application/json');};
 const H='t_ms,panel_v,panel_ma,panel_mw,bat_v,bat_ma,bat_mw,load_v,load_ma,load_mw';
 $('bDl').onclick=()=>{const t0=log.length?log[0].t:0;
  dl('solar_'+stamp()+'.csv','# shunt_ohm=0.1\n'+H+'\n'+log.map(h=>[Math.round((h.t-t0)*1000),...K.flatMap(k=>[h.S[k].v.toFixed(3),h.S[k].i.toFixed(1),h.S[k].p.toFixed(1)])].join(',')).join('\n')+'\n','text/csv');};
-$('bClr').onclick=()=>{resetSession();renderValidation();if(view==='curves')drawCurves();};
+$('bClr').onclick=()=>{resetSession();renderValidation();if(view==='curves')drawCurves(true);};
 $('bE').onclick=()=>{resetE();renderEnergy();};
 const stamp=()=>new Date().toISOString().replace(/[:.]/g,'-');
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();}
@@ -446,7 +509,7 @@ const TITLE={live:'En vivo',curves:'Curvas',setup:'Ajustes y validación'},tabs=
 function show(v){view=v;for(const s in TITLE)$('v_'+s).hidden=s!==v;
  tabs.forEach(b=>{const on=b.dataset.v===v;b.setAttribute('aria-selected',on);b.tabIndex=on?0:-1;if(on)b.scrollIntoView({block:'nearest',inline:'nearest'});});
  document.title=TITLE[v]+' · Kit de caracterización solar';
- if(v==='curves')drawCurves();if(v==='setup')renderValidation();history.replaceState(null,'','#'+v);}
+ if(v==='curves')drawCurves(true);if(v==='setup')renderValidation();history.replaceState(null,'','#'+v);}
 tabs.forEach(b=>b.onclick=()=>show(b.dataset.v));
 // Teclado: las flechas mueven el foco (tabindex itinerante); Intro o Espacio activan, porque cambiar de vista modifica la URL.
 $('t_live').parentNode.addEventListener('keydown',e=>{const i=tabs.indexOf(document.activeElement);if(i<0)return;
