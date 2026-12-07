@@ -42,7 +42,7 @@ Presets de ensayo, datos del panel, criterios PASS/FAIL, contraste con un multí
 | Shunt | 0,1 Ω por canal: ±1,6 A máx., resolución 0,4 mA, bus 0–26 V |
 | Alimentación | USB al ESP8266; el INA3221 desde 3V3 |
 
-Signo de la corriente: en el panel, `+` = entrega; en la batería, `+` = carga y `−` = descarga; en la carga, `+` = consumo. Cableado en serie y masa común: [docs/hardware-baseline.md](docs/hardware-baseline.md).
+Signo de la corriente: en el panel, `+` = entrega; en la batería, `+` = carga y `−` = descarga; en la carga, `+` = consumo. Conexiones: [docs/pinout.md](docs/pinout.md). Cableado en serie y masa común: [docs/hardware-baseline.md](docs/hardware-baseline.md).
 
 **Límites:** por debajo de ~2 mA la corriente no es fiable, por lo que la cosecha de µW (BQ25570) queda fuera. Si un ensayo supera 1,6 A, hay que cambiar el shunt a 0,05 Ω.
 
@@ -108,6 +108,7 @@ firmware/test_js/                pruebas de la lógica JS de la interfaz
 analysis/analyze.py               análisis offline del CSV (Wh/Ah, η, veredicto)
 analysis/test_analyze.py         pytest, con comparación contra el validate() de la interfaz
 docs/SPEC.md                     especificación, canales, CSV, criterios PASS/FAIL
+docs/pinout.md                   conexiones ESP8266 ↔ INA3221
 docs/hardware-baseline.md        cableado y validación con multímetro
 ```
 

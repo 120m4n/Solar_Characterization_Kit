@@ -23,7 +23,7 @@ Panel ──[ch1]──► Controlador ──[ch2]──► Batería
 - Shunt 0.1 Ω por canal (el de las placas comunes) → ±163.8 mV ⇒ **±1.638 A máx.**, resolución 40 µV/0.1 Ω = **0.4 mA**. Tensión de bus 0–26 V, 8 mV/LSB.
 - Si un ensayo supera 1.6 A, cambiar el shunt a 0.05 Ω (3.2 A, 0.8 mA) y declararlo en la cabecera del CSV.
 - Muestreo 1 Hz, promediado interno 16 muestras, conversión 1.1 ms. Ver `hardware-baseline.md` para cableado en serie y masa común.
-- Error objetivo tras validar con multímetro: V ≤ 2 %, I ≤ 2 %, P ≤ 3 % (mismo procedimiento que la base INA219).
+- Error objetivo tras validar con multímetro: V ≤ 2 %, I ≤ 2 %, P ≤ 3 % (procedimiento de `hardware-baseline.md`).
 - **Límite del sensor:** por debajo de ~2 mA (5 LSB) la corriente no es fiable. Por tanto **BQ25570 y cosecha de µW quedan fuera del MVP** (fase posterior con otro sensor).
 
 ## Telemetría
