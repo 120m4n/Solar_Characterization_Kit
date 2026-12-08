@@ -77,12 +77,18 @@ def parse_csv(text):
     return rows, meta, dropped if any(f'{k}_st' in header for k in CH) else None
 
 
+def solo(s):
+    """Todo lo que sale viene del panel (misma regla que solo() en page.h)."""
+    return s['panel']['p'] > 50 and s['bat']['i'] >= -2
+
+
 def analyze(rows, crit, panel=None, irr=False, dropped=0):
     """rows: salida de parse_csv. crit: criterios (ver CRIT0). panel: {'voc','vmp','imp','pnom'} (V, V, mA, W)."""
     c = {**CRIT0, **crit}
     P = panel or {}
     en = {k: dict(wh=0.0, ah=0.0, peak_mw=0.0) for k in CH}
     wp = wchg = wl = dur = gap_s = 0.0          # wp, wchg, wl en mWh
+    ep = eo = 0.0                               # panel y salida solo en tramos sin aporte de la batería
     gaps = rn = in_ = 0
     rs = isum = 0.0
     vb, pmax, voc = -1.0, 0.0, 0.0
@@ -95,7 +101,7 @@ def analyze(rows, crit, panel=None, irr=False, dropped=0):
         if pa['v'] < 0.5:
             isum += abs(bt['i'])
             in_ += 1
-        if pa['p'] > 50 and pa['v'] > 0:
+        if solo(s) and pa['v'] > 0:
             rs += bt['v'] / pa['v']
             rn += 1
         for k in CH:
@@ -110,12 +116,15 @@ def analyze(rows, crit, panel=None, irr=False, dropped=0):
             continue
         dur += dt
         wp += (pa['p'] + q['panel']['p']) / 2 * dt / 3600
+        if solo(s) and solo(q):
+            ep += (pa['p'] + q['panel']['p']) / 2 * dt / 3600
+            eo += (max(bt['p'], 0) + max(q['bat']['p'], 0) + ld['p'] + q['load']['p']) / 2 * dt / 3600
         wl += (ld['p'] + q['load']['p']) / 2 * dt / 3600
         wchg += (max(bt['p'], 0) + max(q['bat']['p'], 0)) / 2 * dt / 3600
         for k in CH:
             en[k]['wh'] += (s[k]['p'] + q[k]['p']) / 2 * dt / 3.6e6
             en[k]['ah'] += (s[k]['i'] + q[k]['i']) / 2 * dt / 3.6e6
-    eta = (wchg + wl) / wp * 100 if wp > 0 else None
+    eta = eo / ep * 100 if ep > 0 else None
 
     out = []
 
@@ -124,9 +133,9 @@ def analyze(rows, crit, panel=None, irr=False, dropped=0):
 
     if c['eff']:
         label = 'Eficiencia del controlador'
-        if wp < 200:
+        if ep < 200:
             add('eff', label, '--' if eta is None else f'{eta:.1f} %', '≥ 0,2 Wh de panel', 'inc',
-                f'Solo {wp / 1000:.3f} Wh de panel; faltan datos')
+                f'Solo {ep / 1000:.3f} Wh de panel sin ayuda de la batería; faltan datos')
         elif c['eff_mode'] == 'lin':
             if not rn:
                 add('eff', label, f'{eta:.1f} %', '--', 'inc', 'Sin muestras con panel activo')

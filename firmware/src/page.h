@@ -9,7 +9,7 @@ static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
 <title>Kit de caracterización solar</title>
 <style>
 :root{--bg:#f2f4f1;--ink:#101c2c;--mu:#566574;--rule:#c4ced4;--pa:#b85c00;--ba:#1556c0;--lo:#a3246b;--ok:#17703f;--bad:#bf2229;--wn:#8a6100;
---mono:"JetBrains Mono","IBM Plex Mono","Fira Mono","DejaVu Sans Mono","Liberation Mono",ui-monospace,Menlo,Consolas,monospace}
+--ctl:2.25rem;--mono:"JetBrains Mono","IBM Plex Mono","Fira Mono","DejaVu Sans Mono","Liberation Mono",ui-monospace,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
 body{margin:0;color:var(--ink);font:15px/1.4 var(--mono);background-color:var(--bg);
  background-image:linear-gradient(#dfe5e3 1px,transparent 1px),linear-gradient(90deg,#dfe5e3 1px,transparent 1px);background-size:24px 24px}
@@ -29,7 +29,7 @@ body{margin:0;color:var(--ink);font:15px/1.4 var(--mono);background-color:var(--
 .tw{overflow-x:auto;max-inline-size:100%}
 th[scope=row]{font-weight:400;text-align:left}
 .tw th[scope=row]{position:sticky;inset-inline-start:0;background:#fff}
-@media(pointer:coarse){button.b,select,input[type=number],input[type=text]{min-block-size:2.75rem}}
+@media(pointer:coarse){:root{--ctl:2.75rem}}
 main{max-width:62rem;margin:0 auto;padding:.9rem .8rem 3rem}
 section[hidden]{display:none}
 h2{font:700 1.05rem var(--mono);margin:1.4rem 0 .5rem}
@@ -56,6 +56,9 @@ th:first-child,td:first-child{text-align:left}
 thead th{border-top:0;color:var(--mu);font-weight:500;font-size:.8rem}
 /* controles */
 button.b,select,input{font:inherit;font-size:.9rem;color:var(--ink)}
+/* una sola altura para botones, listas y campos; el mismo tamaño de letra para etiquetas y valores */
+button.b,select,input[type=text],input[type=number]{block-size:var(--ctl)}
+.row label,.cr label{font-size:.9rem}
 button.b{background:var(--ink);color:#fff;border:0;padding:.45rem .9rem;cursor:pointer}
 button.b.s{background:#fff;color:var(--ink);border:1px solid var(--ink)}
 button.b:disabled{opacity:.4;cursor:default}
@@ -63,11 +66,12 @@ select,input[type=text],input[type=number]{background:#fff;border:1px solid var(
 input[type=number]{width:5.5rem}input[type=text]{width:100%}
 .row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.4rem 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem .8rem}
-.grid label{display:grid;gap:.15rem;font-size:.85rem;color:var(--mu)}
+.grid label{display:grid;align-content:end;gap:.15rem;font-size:.9rem;color:var(--mu)}
 .grid input{width:100%}
+.grid label .note{font-size:inherit}
 .cr{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:center;padding:.45rem 0;border-top:1px solid var(--rule)}
 .cr>label{flex:1 1 15rem;font-weight:600}
-.cr span{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;font-size:.85rem;color:var(--mu)}
+.cr span{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap;font-size:.9rem;color:var(--mu)}
 .note{font-size:.8rem;color:var(--mu)}
 /* curvas */
 .cv{display:block;width:100%;height:15rem;background:#fff;border:1px solid var(--rule)}
@@ -133,7 +137,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <p class="note">Desde el inicio de la sesión. Positiva = entra energía por ese canal; en la batería, negativa = se descarga.</p>
  <canvas class="cv s" id="cvW" role="img" aria-label="Energía acumulada por canal en el tiempo"></canvas>
  <h2>Eficiencia del controlador</h2>
- <p class="note">Potencia que llega a batería y carga, dividida entre la del panel. Solo se dibuja con más de 50 mW de panel.</p>
+ <p class="note">Potencia que llega a batería y carga, dividida entre la del panel. Solo se dibuja con más de 50 mW de panel y sin que la batería aporte.</p>
  <canvas class="cv s" id="cvE" role="img" aria-label="Eficiencia en el tiempo"></canvas>
  <h2>Exportar gráficas</h2>
  <div class="row" id="png"></div><span class="note" id="pngm" role="status"></span>
@@ -202,27 +206,30 @@ const fmt=(x,d)=>x==null||isNaN(x)?'--':x.toFixed(d);
 
 //VALIDATE-BEGIN
 const has=x=>x!==''&&x!=null&&!isNaN(x);
+// La eficiencia solo se mide cuando todo lo que sale viene del panel: si la batería aporta, la salida / panel pasa del 100 %.
+const solo=S=>S.panel.p>50&&S.bat.i>=-2;
 // log: [{t:segundos, S:{panel:{v,i,p},bat:{...},load:{...}}}]; devuelve {verdict:'PASS'|'FAIL'|'INCONCLUSO', rows, stats}
 function validate(log,cfg,oor){
  const c=cfg.crit,P=cfg.panel,rows=[];
  const add=(id,label,measured,limit,res,note)=>rows.push({id,label,measured,limit,res,note:note||''});
- let wp=0,wchg=0,wl=0,dur=0,gaps=0,rS=0,rN=0,vb=-1,iS=0,iN=0,pMax=0,vOc=0;
+ let wp=0,wchg=0,wl=0,ep=0,eo=0,dur=0,gaps=0,rS=0,rN=0,vb=-1,iS=0,iN=0,pMax=0,vOc=0;
  for(let n=0;n<log.length;n++){
   const s=log[n].S,q=n?log[n-1].S:null;
   if(s.bat.v>vb)vb=s.bat.v;
   if(s.panel.p>pMax)pMax=s.panel.p;
   if(Math.abs(s.panel.i)<2&&s.panel.v>vOc)vOc=s.panel.v;
   if(s.panel.v<0.5){iS+=Math.abs(s.bat.i);iN++;}
-  if(s.panel.p>50&&s.panel.v>0){rS+=s.bat.v/s.panel.v;rN++;}
+  if(solo(s)&&s.panel.v>0){rS+=s.bat.v/s.panel.v;rN++;}
   if(!q)continue;
   const dt=log[n].t-log[n-1].t;
   if(dt>5||dt<0){gaps++;continue;}
   dur+=dt;wp+=(s.panel.p+q.panel.p)/2*dt/3600;wl+=(s.load.p+q.load.p)/2*dt/3600;
   wchg+=(Math.max(s.bat.p,0)+Math.max(q.bat.p,0))/2*dt/3600;
+  if(solo(s)&&solo(q)){ep+=(s.panel.p+q.panel.p)/2*dt/3600;eo+=(Math.max(s.bat.p,0)+Math.max(q.bat.p,0)+s.load.p+q.load.p)/2*dt/3600;}
  }
- const eta=wp>0?(wchg+wl)/wp*100:null;
+ const eta=ep>0?eo/ep*100:null;
  if(c.eff){
-  if(wp<200)add('eff','Eficiencia del controlador',eta==null?'--':eta.toFixed(1)+' %','≥ 0,2 Wh de panel','inc','Solo '+(wp/1000).toFixed(3)+' Wh de panel; faltan datos');
+  if(ep<200)add('eff','Eficiencia del controlador',eta==null?'--':eta.toFixed(1)+' %','≥ 0,2 Wh de panel','inc','Solo '+(ep/1000).toFixed(3)+' Wh de panel sin ayuda de la batería; faltan datos');
   else if(c.effMode==='lin'){
    if(!rN)add('eff','Eficiencia del controlador',eta.toFixed(1)+' %','--','inc','Sin muestras con panel activo');
    else{const lim=(has(c.effK)?c.effK:0.9)*rS/rN*100;add('eff','Eficiencia del controlador',eta.toFixed(1)+' %','≥ '+lim.toFixed(1)+' % (lineal)',eta>=lim?'pass':'fail');}
@@ -364,10 +371,10 @@ $('bDel').onclick=()=>{const k=$('pre').value;if(k.slice(0,2)!=='u:'){$('msg').t
 let file=null,log=[],E={},okc=0,failc=0,oor=0,prev=null,cur=null,tDiag=0,view='live';
 // Datos que muestran curvas y validación: el archivo importado o la sesión en vivo.
 const data=()=>file?file.log:log;
-function resetE(){E={chg:0};K.forEach(k=>E[k]={mwh:0,mah:0,pk:0});}
+function resetE(){E={ep:0,eo:0};K.forEach(k=>E[k]={mwh:0,mah:0,pk:0});}
 function resetSession(){log=[];oor=0;prev=null;resetE();renderEnergy();}
 function renderEnergy(){$('en').innerHTML=K.map(k=>`<tr><th scope="row" style="color:${COL[k]};font-weight:700">${NAME[k]}</th><td>${fmt(E[k].mwh/1000,4)}</td><td>${fmt(E[k].mah/1000,4)}</td><td>${fmt(E[k].pk,1)}</td></tr>`).join('')+
- `<tr><th scope="row">Eficiencia acumulada</th><td colspan=3>${E.panel.mwh>0.5?fmt((E.chg+E.load.mwh)/E.panel.mwh*100,1)+' %':'--'}</td></tr>`;}
+ `<tr><th scope="row">Eficiencia acumulada</th><td colspan=3>${E.ep>0.5?fmt(E.eo/E.ep*100,1)+' %':'--'} <small class="note">solo sin aporte de la batería</small></td></tr>`;}
 // Solo escribe si cambia: así los lectores de pantalla no repiten anuncios.
 function setText(el,t){if(el.textContent!==t)el.textContent=t;}
 function setHTML(el,h){if(el.innerHTML!==h)el.innerHTML=h;}
@@ -401,7 +408,8 @@ async function tick(){
    if(anyOor)oor++;
    log.push({t:now,S});if(log.length>LIM)log.splice(0,1000);
    if(prev&&now-prev.t<5){const dt=now-prev.t;for(const k of K){const p=(S[k].p+prev.S[k].p)/2,i=(S[k].i+prev.S[k].i)/2;
-     E[k].mwh+=p*dt/3600;E[k].mah+=i*dt/3600;E[k].pk=Math.max(E[k].pk,S[k].p);if(k==='bat')E.chg+=Math.max(p,0)*dt/3600;}}
+     E[k].mwh+=p*dt/3600;E[k].mah+=i*dt/3600;E[k].pk=Math.max(E[k].pk,S[k].p);}
+     if(solo(S)&&solo(prev.S)){E.ep+=(S.panel.p+prev.S.panel.p)/2*dt/3600;E.eo+=(Math.max(S.bat.p,0)+Math.max(prev.S.bat.p,0)+S.load.p+prev.S.load.p)/2*dt/3600;}}
    prev={t:now,S};renderEnergy();renderSplit(S);renderEst();$('diag').style.display='none';
    if(view==='curves'&&!paused&&!file)redraw();
   }else{renderSplit(null);if(now-tDiag>5){diag();tDiag=now;}}
@@ -422,10 +430,12 @@ function renderSplit(S){
  const pp=S.panel.p;
  if(pp<=50){sp.innerHTML='<div class="none">El panel entrega menos de 50 mW: no hay potencia que repartir.</div>';
   cap.innerHTML=S.bat.p<-50?'La batería está alimentando la carga con <b>'+fmt(-S.bat.p,0)+' mW</b>.':'';return;}
+ if(!solo(S)){sp.innerHTML='<div class="none">La batería también aporta: no se puede repartir la potencia del panel.</div>';
+  cap.innerHTML='Panel <b>'+fmt(pp,0)+' mW</b> + batería <b>'+fmt(Math.max(-S.bat.p,0),0)+' mW</b> · carga <b>'+fmt(S.load.p,0)+' mW</b>';return;}
  const b=Math.max(S.bat.p,0),l=Math.max(S.load.p,0),x=Math.max(pp-b-l,0),t=b+l+x,w=v=>(v/t*100);
  const seg=(cl,n,v)=>v>0?`<div class="${cl}" style="width:${w(v)}%">${w(v)>16?n+' '+fmt(w(v),0)+' %':''}</div>`:'';
  sp.innerHTML=seg('b','Batería',b)+seg('l','Carga',l)+seg('x','Pérdida',x);
- cap.innerHTML='El panel entrega <b>'+fmt(pp,0)+' mW</b> · eficiencia ahora <b>'+fmt((b+l)/pp*100,1)+' %</b> · pérdida <b>'+fmt(x,0)+' mW</b>'+(S.bat.p<-50?' · la batería aporta '+fmt(-S.bat.p,0)+' mW':'');
+ cap.innerHTML='El panel entrega <b>'+fmt(pp,0)+' mW</b> · eficiencia ahora <b>'+fmt((b+l)/pp*100,1)+' %</b> · pérdida <b>'+fmt(x,0)+' mW</b>';
 }
 async function diag(){
  try{const d=await(await fetch('/api/diag',{cache:'no-store'})).json(),e=$('diag');e.style.display='block';
@@ -495,7 +505,7 @@ function drawRest(){
  plot($('cvIV'),{title:'Corriente (mA) / tensión (V)',xr,yr:[0,top(F.i,P.isc,D.i[1])],xf:v=>+v.toFixed(1)+' V',marks:mi,series:[{c:COL.panel,dots:true,pts:pv}],ring:mp&&[mp.v,mp.i]});
  plot($('cvPV'),{title:'Potencia (mW) / tensión (V)',xr,yr:[0,top(F.p,pn,D.p[1])],xf:v=>+v.toFixed(1)+' V',marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
  $('mpp').textContent=mp&&mp.p>1?'Máxima potencia medida: '+fmt(mp.p,0)+' mW a '+fmt(mp.v,2)+' V y '+fmt(mp.i,0)+' mA'+(pn?' · nominal '+fmt(pn,0)+' mW ('+fmt(mp.p/pn*100,0)+' %)':'')+'. Las líneas punteadas son los datos de la placa.':'Varía la carga del panel para recorrer la curva. Cada punto es una lectura de esta sesión.';
- const ep=[];for(const h of src)if(h.S.panel.p>50)ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
+ const ep=[];for(const h of src)if(solo(h.S))ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
  plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,ep.reduce((m,p)=>Math.max(m,p[1]),100)*1.05],gap:Math.max(3,3*span/W),series:[{c:'#17703f',pts:bucket(ep,W)}],marks:[{y:100,c:'#c4ced4'}]});
  drawBat(now,w,src,span,W);
 }

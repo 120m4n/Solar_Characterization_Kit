@@ -228,3 +228,14 @@ def test_cli_exit_codes_and_json(tmp_path, capsys):
     code, out = run_cli(tmp_path, good, ['--on', 'eff', '--json'], capsys)
     assert json.loads(out)['verdict'] == 'PASS'
     assert A.main([str(tmp_path / 'no_existe.csv')]) == 2
+
+
+@NEEDS_NODE
+def test_efficiency_ignores_intervals_where_battery_helps():
+    sun = const(3600, 5, 1000, 4.0, 1000, 0)                       # panel 5 W, batería recibe 4 W: 80 %
+    night = [sample(3600 + k, 5, 8, 4.0, -500, 750) for k in range(3600)]   # panel 40 mW; la batería alimenta 3 W de carga
+    r = compare_with_interface(sun + night, dict(eff=True), {})
+    assert r['stats']['eta'] == pytest.approx(80.0)
+    cloud = [sample(k, 5, 100, 4.0, -300, 400) for k in range(3600)]        # siempre ayuda la batería: sin dato
+    r = compare_with_interface(cloud, dict(eff=True), {})
+    assert r['stats']['eta'] is None and res(r, 'eff') == 'inc'

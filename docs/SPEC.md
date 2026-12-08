@@ -40,7 +40,7 @@ Tensiones con 3 decimales, corrientes y potencias con 1. Una fila por muestra; `
 Wh = ∫P dt por trapecios sobre filas válidas (mW·h/1000); Ah análogo con mA. Huecos > 5 s no se integran (se reportan como `gap_s`).
 
 ## Eficiencia
-- η_ctrl = (Wh_bat_carga + Wh_load) / Wh_panel, con Wh_bat_carga = ∫max(P_bat,0)dt. Solo se calcula si Wh_panel ≥ 0.2 Wh.
+- η_ctrl = (Wh_bat_carga + Wh_load) / Wh_panel, con Wh_bat_carga = ∫max(P_bat,0)dt. Las tres energías se integran **solo en los tramos sin aporte de la batería** (P_panel > 50 mW e I_bat ≥ −2 mA): si la batería alimenta la carga, dividir entre el panel da más del 100 %. Solo se calcula el veredicto si Wh_panel de esos tramos ≥ 0.2 Wh.
 - η_panel = P_max medida / P_nominal (solo con irradiancia ≥ ~800 W/m², ver abajo).
 
 ## Dispositivos bajo prueba [propuesta]
