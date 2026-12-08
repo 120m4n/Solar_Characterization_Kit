@@ -9,19 +9,19 @@ static const char PAGE[] PROGMEM = R"HTML(<!doctype html>
 <title>Kit de caracterización solar</title>
 <style>
 :root{--bg:#f2f4f1;--ink:#101c2c;--mu:#566574;--rule:#c4ced4;--pa:#b85c00;--ba:#1556c0;--lo:#a3246b;--ok:#17703f;--bad:#bf2229;--wn:#8a6100;
---num:Bahnschrift,"DIN Alternate","Roboto Condensed","Arial Narrow",system-ui,sans-serif}
+--mono:"JetBrains Mono","IBM Plex Mono","Fira Mono","DejaVu Sans Mono","Liberation Mono",ui-monospace,Menlo,Consolas,monospace}
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);font:15px/1.4 system-ui,"Segoe UI",sans-serif;background-color:var(--bg);
+body{margin:0;color:var(--ink);font:15px/1.4 var(--mono);background-color:var(--bg);
  background-image:linear-gradient(#dfe5e3 1px,transparent 1px),linear-gradient(90deg,#dfe5e3 1px,transparent 1px);background-size:24px 24px}
 :focus-visible{outline:3px solid var(--ba);outline-offset:2px}
 .top{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:2px solid var(--ink)}
 .top>div{max-width:62rem;margin:0 auto;padding:.5rem .8rem .0;display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:.3rem 1rem}
-.brand{font:700 1.25rem var(--num);padding-bottom:.4rem}
+.brand{font:700 1.25rem var(--mono);padding-bottom:.4rem}
 .link{font-size:.8rem;color:var(--mu);padding-bottom:.4rem}
 .link i{display:inline-block;width:.55rem;height:.55rem;border-radius:50%;background:var(--bad);margin-right:.35rem}
 .link.ok i{background:var(--ok)}
 .tabs{display:flex;gap:.2rem;width:100%;overflow-x:auto;scrollbar-width:none}
-.tabs button{flex:none;position:relative;font:600 1rem var(--num);min-block-size:2.5rem;padding:.4rem 1rem;border:0;background:none;color:var(--mu);cursor:pointer}
+.tabs button{flex:none;position:relative;font:600 1rem var(--mono);min-block-size:2.5rem;padding:.4rem 1rem;border:0;background:none;color:var(--mu);cursor:pointer}
 .tabs button[aria-selected=true]{color:var(--ink);background:#fff}
 /* el subrayado va en un borde (sobrevive al modo de alto contraste) y no cambia el tamaño de la pestaña */
 .tabs button[aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -2px;border-block-end:5px solid var(--pa)}
@@ -32,11 +32,11 @@ th[scope=row]{font-weight:400;text-align:left}
 @media(pointer:coarse){button.b,select,input[type=number],input[type=text]{min-block-size:2.75rem}}
 main{max-width:62rem;margin:0 auto;padding:.9rem .8rem 3rem}
 section[hidden]{display:none}
-h2{font:700 1.05rem var(--num);margin:1.4rem 0 .5rem}
+h2{font:700 1.05rem var(--mono);margin:1.4rem 0 .5rem}
 h2:first-child{margin-top:0}
 #diag{display:none;border:2px solid var(--bad);background:#fbe9e9;padding:.5rem .7rem;margin-bottom:.8rem;font-size:.85rem}
 /* reparto de potencia */
-.split{display:flex;height:3.2rem;border:2px solid var(--ink);background:#e6ebe9;font:600 .95rem var(--num);overflow:hidden}
+.split{display:flex;height:3.2rem;border:2px solid var(--ink);background:#e6ebe9;font:600 .95rem var(--mono);overflow:hidden}
 .split div{display:flex;align-items:center;padding:0 .5rem;color:#fff;white-space:nowrap;overflow:hidden;transition:width .4s}
 .split .b{background:var(--ba)}.split .l{background:var(--lo)}.split .x{background:#6b7782}
 .split .none{width:100%;background:none;color:var(--mu);font-weight:400}
@@ -45,11 +45,11 @@ h2:first-child{margin-top:0}
 /* lecturas */
 .ch{display:grid;grid-template-columns:.4rem 1fr;gap:0 .7rem;margin-bottom:.7rem;background:#fff;border:1px solid var(--rule)}
 .ch>i{grid-row:1/3}
-.ch h3{margin:.4rem 0 0;font:600 1rem var(--num);display:flex;justify-content:space-between;gap:1rem;padding-right:.6rem}
-.ch h3 span{font:400 .8rem system-ui;color:var(--mu)}.ch h3 span.bad{color:var(--bad);font-weight:700}
+.ch h3{margin:.4rem 0 0;font:600 1rem var(--mono);display:flex;justify-content:space-between;gap:1rem;padding-right:.6rem}
+.ch h3 span{font:400 .8rem var(--mono);color:var(--mu)}.ch h3 span.bad{color:var(--bad);font-weight:700}
 .nums{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;padding:0 .6rem .5rem 0}
-.nums div{font:700 clamp(1.7rem,7.5vw,2.7rem)/1.1 var(--num);font-variant-numeric:tabular-nums;white-space:nowrap}
-.nums small{font:400 .75rem system-ui;color:var(--mu);margin-left:.15rem}
+.nums div{font:700 clamp(1.7rem,7.5vw,2.7rem)/1.1 var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.nums small{font:400 .75rem var(--mono);color:var(--mu);margin-left:.15rem}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.9rem;background:#fff;border:1px solid var(--rule)}
 th,td{padding:.35rem .5rem;text-align:right;border-top:1px solid var(--rule)}
 th:first-child,td:first-child{text-align:left}
@@ -75,12 +75,12 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:.7rem}
 .leg{display:flex;gap:1rem;font-size:.85rem;color:var(--mu)}.leg b{display:inline-block;width:1.6rem;height:0;margin-right:.35rem;vertical-align:.3rem}
 /* veredicto */
-.verdict{font:700 1.6rem var(--num);padding:.5rem .8rem;color:#fff;margin-bottom:.5rem;display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
-.verdict small{font:400 .85rem system-ui}
+.verdict{font:700 1.6rem var(--mono);padding:.5rem .8rem;color:#fff;margin-bottom:.5rem;display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
+.verdict small{font:400 .85rem var(--mono)}
 .v-pass{background:var(--ok)}.v-fail{background:var(--bad)}.v-inc{background:var(--wn)}
 .est{border-left:4px solid var(--ba);background:#fff;padding:.5rem .8rem;margin:.6rem 0}.est:empty{display:none}
 .chip{font-weight:700}.chip.pass{color:var(--ok)}.chip.fail{color:var(--bad)}.chip.inc{color:var(--wn)}
-@media(max-width:36rem){.two{grid-template-columns:1fr}.nums div{font-size:1.9rem}}
+@media(max-width:36rem){.two{grid-template-columns:1fr}.nums div{font-size:6vw}.nums small{display:block;margin:0}.tabs button{font-size:.85rem;padding:.4rem .6rem}}
 @media(prefers-reduced-motion:reduce){.split div{transition:none}}
 </style></head><body>
 <header class="top"><div>
@@ -438,7 +438,7 @@ function nice(r){const e=Math.pow(10,Math.floor(Math.log10(r))),f=r/e;return(f<=
 function ext(series,ax){let a=Infinity,b=-Infinity;for(const s of series)for(const p of s.pts){if(p[ax]<a)a=p[ax];if(p[ax]>b)b=p[ax];}return a===Infinity?[0,1]:[a,b];}
 function plot(cv,o){
  const dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;if(!W)return;cv.width=W*dpr;cv.height=H*dpr;
- const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.font='11px system-ui';c.fillStyle='#fff';c.fillRect(0,0,W,H);
+ const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.font='11px '+getComputedStyle(document.body).fontFamily;c.fillStyle='#fff';c.fillRect(0,0,W,H);
  let[x0,x1]=o.xr||ext(o.series,0),[y0,y1]=o.yr||ext(o.series,1);
  const mr=o.minR||1;if(y1-y0<mr){const m=(y0+y1)/2;y0=m-mr/2;y1=m+mr/2;}if(x1-x0<1)x1=x0+1;
  if(!o.yr){const p=(y1-y0)*.08;y0-=p;y1+=p;if(o.y0&&y0<0&&ext(o.series,1)[0]>=0)y0=0;}
