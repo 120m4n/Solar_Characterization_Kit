@@ -133,7 +133,22 @@ static void keepalive() {
   udp.endPacket();
 }
 
+// FLASH (GPIO0) mantenido 3 s con la placa ya arrancada: olvida la WiFi y reinicia en el portal.
+static void wifi_reset_button() {
+  static uint32_t since = 0;
+  if (digitalRead(0) == HIGH) { since = 0; return; }
+  if (!since) since = millis();
+  if (millis() - since < 3000) return;
+  digitalWrite(LED_BUILTIN, LOW);            // LED encendido: ya puedes soltar
+  while (digitalRead(0) == LOW) delay(10);   // reiniciar con GPIO0 en bajo puede dejar la placa en modo grabación
+  WiFiManager().resetSettings();
+  ESP.restart();
+}
+
 void setup() {
+  pinMode(0, INPUT_PULLUP);
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, HIGH);  // apagado
   Wire.begin(4, 5);  // SDA=GPIO4 (D2), SCL=GPIO5 (D1)
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
@@ -142,7 +157,11 @@ void setup() {
   WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
   MDNS.begin("powermeter");
 
-  server.on("/", []() { server.send_P(200, "text/html", PAGE); });
+  server.on("/", []() {
+    StreamConstPtr page(PAGE, strlen_P(PAGE));
+    page.setTimeout(10000);  // send_P abandona tras 1 s sin avanzar y la página llegaba cortada con pérdida de paquetes
+    server.send(200, "text/html", &page);
+  });
   server.on("/api/readings", handle_readings);
   server.on("/api/readings.txt", handle_txt);
   server.on("/nojs", handle_nojs);
@@ -156,6 +175,7 @@ void loop() {
   if (millis() - t >= SAMPLE_MS) { t = millis(); sample(); }
   static uint32_t tk = 0;
   if (millis() - tk >= KEEPALIVE_MS) { tk = millis(); keepalive(); }
+  wifi_reset_button();
   server.handleClient();
   MDNS.update();
 }

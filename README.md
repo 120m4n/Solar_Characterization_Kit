@@ -56,11 +56,39 @@ pio run -t upload        # compilar y grabar (mantén pulsado FLASH si tu placa 
 ```
 
 1. En el primer arranque, la placa crea la red WiFi **`PowerMeter-Setup`** (portal WiFiManager). Conéctate, abre `192.168.4.1`, elige tu red e introduce la clave. Se guarda en la flash de la placa, **no en el repositorio**.
+   Para cambiar de red: con la placa ya arrancada, mantén **FLASH** (GPIO0 / D3 a GND) 3 s hasta que se encienda el LED y suéltalo. Se borra la red guardada y vuelve `PowerMeter-Setup`. No lo pulses mientras enciendes o reinicias: la placa entra en modo grabación.
 2. El ESP8266 solo usa **2,4 GHz**. Con una red de 5 GHz no se conecta.
    La placa mantiene la radio siempre activa (`WIFI_NONE_SLEEP`) y envía un datagrama UDP a la puerta de enlace cada 12 s. Así un punto de acceso móvil, como un iPhone, no la da de baja por inactividad. Esto sube el consumo de la radio.
 3. Abre **http://powermeter.local/** (mDNS) o la IP que le dé tu router.
 
 Si la página no carga desde un ordenador pero la placa responde a `ping`, en macOS comprueba que el navegador tenga permiso en *Ajustes del Sistema → Privacidad y seguridad → Red local*.
+
+### Encontrar la placa en la red
+
+Desde un equipo en la misma WiFi. En los ejemplos, cambia `192.168.1` y `192.168.1.50` por tu red y la IP de tu placa.
+
+1. **Por nombre** (lo más rápido). La IP aparece entre corchetes, aunque el ping agote el tiempo de espera.
+   ```powershell
+   ping -4 powermeter.local
+   ```
+2. **Por la MAC** de tu placa (la ves en la lista de dispositivos del router). `arp -a` solo muestra equipos con los que tu PC ya habló; si no sale, haz el paso 3.
+   ```powershell
+   arp -a | findstr /i "aa-bb-cc-dd-ee-ff"
+   ```
+3. **Barrer la red** (PowerShell 7). Mira tu IP con `ipconfig`: si es `192.168.1.23`, la red es `192.168.1`. Hazlo solo en una red tuya o donde tengas permiso: en redes de empresa un barrido puede disparar alertas.
+   ```powershell
+   $red = "192.168.1"
+   1..254 | ForEach-Object -Parallel { Test-Connection "$using:red.$_" -Count 1 -Quiet -TimeoutSeconds 1 | Out-Null } -ThrottleLimit 50
+   arp -a | findstr /i "aa-bb-cc-dd-ee-ff"
+   ```
+4. **Confirmar que es la placa.** Debe responder con el campo `"fw"`; después abre `http://192.168.1.50/` en el navegador.
+   ```powershell
+   curl.exe http://192.168.1.50/api/diag
+   ```
+
+`tracert` no sirve aquí: muestra la ruta hacia una IP que ya conoces, no encuentra equipos.
+
+En macOS o Linux: `ping powermeter.local` y luego `arp -a` (filtra por tu MAC con `grep -i`).
 
 ## API
 
