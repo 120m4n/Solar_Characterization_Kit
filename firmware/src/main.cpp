@@ -4,115 +4,181 @@
 #include <ESP8266WebServer.h>
 #include <ESP8266mDNS.h>
 #include <WiFiManager.h>
-#include <Adafruit_INA219.h>
 #include "meter_logic.h"
 #include "page.h"
 
-static const uint8_t INA_ADDR = 0x40;
+static uint8_t ina_addr = 0x40;  // se autodetecta en 0x40..0x43 (A0 a GND/VS/SDA/SCL)
 static const uint32_t SAMPLE_MS = 250;
+static const uint32_t KEEPALIVE_MS = 12000;  // 10-15 s
+static const char* FW = "0.2.0";
+static const uint16_t INA_CFG = 0x7527;  // 3 canales, promedio 16, 1.1 ms, continuo
 
-Adafruit_INA219 ina(INA_ADDR);
 ESP8266WebServer server(80);
 
-meter::Reading last;
-bool have_reading = false;
+meter::Reading last[meter::N_CH];
+bool have_reading = false, configured = false;
+uint16_t diag_id = 0;
+int diag_err = -1;  // último código de Wire.endTransmission
 uint32_t last_ok_ms = 0;
 
-static bool sensor_present() {
-  Wire.beginTransmission(INA_ADDR);
-  return Wire.endTransmission() == 0;
+static bool rd16(uint8_t reg, uint16_t& v) {
+  Wire.beginTransmission(ina_addr);
+  Wire.write(reg);
+  diag_err = Wire.endTransmission();
+  if (diag_err != 0 || Wire.requestFrom((int)ina_addr, 2) != 2) return false;
+  v = Wire.read() << 8;
+  v |= Wire.read();
+  return true;
 }
 
 static void sample() {
-  if (!sensor_present() || !ina.begin()) return;  // begin() reaplica la calibración tras una reconexión
-  float v = ina.getBusVoltage_V();
-  float ma = ina.getCurrent_mA();
-  last.voltage_v = v;
-  last.current_ma = ma;
-  last.power_mw = meter::power_mw(v, ma);
+  uint16_t id, sh[meter::N_CH], bus[meter::N_CH];
+  if (!configured)  // buscar el chip (también tras una reconexión)
+    for (uint8_t a = 0x40; a <= 0x43; a++) { ina_addr = a; if (rd16(0xFE, id) && id == 0x5449) break; }
+  bool ok = rd16(0xFE, id);
+  diag_id = ok ? id : 0;
+  ok = ok && id == 0x5449;  // ID de fabricante TI
+  if (ok && !configured) {  // reaplica la configuración tras una reconexión
+    Wire.beginTransmission(ina_addr);
+    Wire.write((uint8_t)0x00); Wire.write((uint8_t)(INA_CFG >> 8)); Wire.write((uint8_t)INA_CFG);
+    configured = Wire.endTransmission() == 0;
+    ok = configured;
+  }
+  for (int i = 0; ok && i < meter::N_CH; i++) ok = rd16(1 + 2 * i, sh[i]) && rd16(2 + 2 * i, bus[i]);
+  if (!ok) { configured = false; return; }
+  for (int i = 0; i < meter::N_CH; i++) {
+    last[i].voltage_v = meter::bus_v(bus[i]);
+    last[i].current_ma = meter::shunt_ma(sh[i]);
+    last[i].power_mw = meter::power_mw(last[i].voltage_v, last[i].current_ma);
+  }
   last_ok_ms = millis();
   have_reading = true;
 }
 
-static meter::Status current_status(uint32_t& age) {
-  age = millis() - last_ok_ms;
-  return have_reading ? meter::classify(last.voltage_v, last.current_ma, age)
-                      : meter::Status::Unavailable;
+// Copia las lecturas con su estado actual (Unavailable si están caducadas).
+static uint32_t snapshot(meter::Reading* out) {
+  uint32_t age = have_reading ? millis() - last_ok_ms : 0;
+  for (int i = 0; i < meter::N_CH; i++) {
+    out[i] = last[i];
+    out[i].status = have_reading ? meter::classify(last[i].voltage_v, last[i].current_ma, age)
+                                 : meter::Status::Unavailable;
+  }
+  return age;
 }
 
-static void handle_readings() {
-  uint32_t age;
-  meter::Status st = current_status(age);
-  char buf[160];
-  if (st == meter::Status::Unavailable) {
-    snprintf(buf, sizeof buf,
-             "{\"voltage_v\":null,\"current_ma\":null,\"power_mw\":null,\"status\":\"unavailable\",\"age_ms\":%lu}",
-             (unsigned long)(have_reading ? age : 0));
-  } else {
-    snprintf(buf, sizeof buf,
-             "{\"voltage_v\":%.3f,\"current_ma\":%.1f,\"power_mw\":%.1f,\"status\":\"%s\",\"age_ms\":%lu}",
-             last.voltage_v, last.current_ma, last.power_mw, meter::status_name(st), (unsigned long)age);
+// Diagnóstico I2C: dispositivos presentes y estado del INA3221.
+static void handle_diag() {
+  char buf[256];
+  int n = snprintf(buf, sizeof buf, "{\"fw\":\"%s\",\"addr\":%u,\"id\":%u,\"err\":%d,\"configured\":%s,\"scan\":[",
+                   FW, ina_addr, diag_id, diag_err, configured ? "true" : "false");
+  bool first = true;
+  for (uint8_t a = 0x08; a < 0x78 && n < (int)sizeof buf - 8; a++) {
+    Wire.beginTransmission(a);
+    if (Wire.endTransmission() == 0) { n += snprintf(buf + n, sizeof buf - n, "%s%u", first ? "" : ",", a); first = false; }
   }
+  snprintf(buf + n, sizeof buf - n, "]}");
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "application/json", buf);
 }
 
-// Texto plano key=value; sin valores si el sensor no está disponible.
+static void handle_readings() {
+  meter::Reading r[meter::N_CH];
+  uint32_t age = snapshot(r);
+  char buf[512];
+  meter::json_all(buf, sizeof buf, r, millis(), age);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", buf);
+}
+
+// CSV (SPEC): comentario con shunt y versión, cabecera y la fila actual.
 static void handle_txt() {
-  uint32_t age;
-  meter::Status st = current_status(age);
-  char buf[128];
-  int n = snprintf(buf, sizeof buf, "status=%s\n", meter::status_name(st));
-  if (st != meter::Status::Unavailable)
-    n += snprintf(buf + n, sizeof buf - n, "voltage_v=%.3f\ncurrent_ma=%.1f\npower_mw=%.1f\n",
-                  last.voltage_v, last.current_ma, last.power_mw);
-  snprintf(buf + n, sizeof buf - n, "age_ms=%lu\n", (unsigned long)(have_reading ? age : 0));
+  meter::Reading r[meter::N_CH];
+  snapshot(r);
+  char buf[384];
+  int n = snprintf(buf, sizeof buf, "# shunt_ohm=%.2f,fw=%s\n%s", meter::SHUNT_OHM, FW, meter::CSV_HEADER);
+  meter::csv_row(buf + n, sizeof buf - n, r, millis());
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "text/plain", buf);
 }
 
 // Página sin JavaScript: se renueva con meta refresh.
 static void handle_nojs() {
-  uint32_t age;
-  meter::Status st = current_status(age);
-  char buf[560];
+  meter::Reading r[meter::N_CH];
+  snapshot(r);
+  char buf[800];
   int n = snprintf(buf, sizeof buf,
     "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"2\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Medidor</title></head>"
-    "<body style=\"font-family:sans-serif;text-align:center\"><h1>Medidor</h1>");
-  if (st == meter::Status::Unavailable)
-    n += snprintf(buf + n, sizeof buf - n, "<h2>Sensor no disponible</h2>");
-  else
-    n += snprintf(buf + n, sizeof buf - n,
-      "%s<h2>%.3f V</h2><h2>%.1f mA</h2><h2>%.1f mW</h2>",
-      st == meter::Status::OutOfRange ? "<p><b>Fuera de rango</b></p>" : "",
-      last.voltage_v, last.current_ma, last.power_mw);
-  snprintf(buf + n, sizeof buf - n, "</body></html>");
+    "<body style=\"font-family:sans-serif;text-align:center\"><h1>Medidor</h1><table style=\"margin:auto\">");
+  for (int i = 0; i < meter::N_CH; i++) {
+    if (r[i].status == meter::Status::Unavailable)
+      n += snprintf(buf + n, sizeof buf - n, "<tr><th>%s</th><td colspan=3>no disponible</td></tr>", meter::CH_NAME[i]);
+    else
+      n += snprintf(buf + n, sizeof buf - n, "<tr><th>%s</th><td>%.3f V</td><td>%.1f mA</td><td>%.1f mW%s</td></tr>",
+        meter::CH_NAME[i], r[i].voltage_v, r[i].current_ma, r[i].power_mw,
+        r[i].status == meter::Status::OutOfRange ? " ⚠" : "");
+  }
+  snprintf(buf + n, sizeof buf - n, "</table></body></html>");
   server.sendHeader("Cache-Control", "no-store");
   server.send(200, "text/html", buf);
 }
 
+// Tráfico mínimo hacia la puerta de enlace (p. ej. un iPhone como punto de acceso) para que no cierre
+// el enlace por inactividad. Un datagrama UDP de 1 byte al puerto "discard"; no espera respuesta.
+static void keepalive() {
+  static WiFiUDP udp;
+  if (WiFi.status() != WL_CONNECTED) return;
+  udp.beginPacket(WiFi.gatewayIP(), 9);
+  udp.write('.');
+  udp.endPacket();
+}
+
+// FLASH (GPIO0) mantenido 3 s con la placa ya arrancada: olvida la WiFi y reinicia en el portal.
+static void wifi_reset_button() {
+  static uint32_t since = 0;
+  if (digitalRead(0) == HIGH) { since = 0; return; }
+  if (!since) since = millis();
+  if (millis() - since < 3000) return;
+  digitalWrite(LED_BUILTIN, LOW);            // LED encendido: ya puedes soltar
+  while (digitalRead(0) == LOW) delay(10);   // reiniciar con GPIO0 en bajo puede dejar la placa en modo grabación
+  WiFiManager().resetSettings();
+  ESP.restart();
+}
+
 void setup() {
-  Serial.begin(115200);
+  pinMode(0, INPUT_PULLUP);
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, HIGH);  // apagado
   Wire.begin(4, 5);  // SDA=GPIO4 (D2), SCL=GPIO5 (D1)
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
   wm.setConnectTimeout(20);
-  wm.autoConnect("PowerMeter-Setup");
+  // Sin uso, el portal se cierra a los 3 min y la placa reinicia para reintentar la red guardada
+  // (un iPhone como punto de acceso puede no estar visible en el arranque).
+  wm.setConfigPortalTimeout(180);
+  if (!wm.autoConnect("PowerMeter-Setup")) ESP.restart();
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
   MDNS.begin("powermeter");
 
-  server.on("/", []() { server.send_P(200, "text/html", PAGE); });
+  server.on("/", []() {
+    StreamConstPtr page(PAGE, strlen_P(PAGE));
+    page.setTimeout(10000);  // send_P abandona tras 1 s sin avanzar y la página llegaba cortada con pérdida de paquetes
+    server.send(200, "text/html", &page);
+  });
   server.on("/api/readings", handle_readings);
   server.on("/api/readings.txt", handle_txt);
   server.on("/nojs", handle_nojs);
+  server.on("/api/diag", handle_diag);
   server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
   server.begin();
-  Serial.println(WiFi.localIP());
 }
 
 void loop() {
   static uint32_t t = 0;
   if (millis() - t >= SAMPLE_MS) { t = millis(); sample(); }
+  static uint32_t tk = 0;
+  if (millis() - tk >= KEEPALIVE_MS) { tk = millis(); keepalive(); }
+  wifi_reset_button();
   server.handleClient();
   MDNS.update();
 }
