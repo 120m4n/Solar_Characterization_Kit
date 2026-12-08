@@ -126,6 +126,7 @@ python3 analysis/analyze.py solar.csv --preset tp4056 --off idle --json
 
 - `--preset`: `cn3791`, `tp4056`, `panel` o `custom`; `--on` / `--off` activan o desactivan criterios (`eff,cut,idle,stab,pmax,voc`) y hay una opción por cada umbral (`--eff-min`, `--cut-v`, …).
 - Una fila con algún `*_st` distinto de `ok` se descarta y cuenta como evento de estabilidad; un hueco de más de 5 s no se integra.
+- Si el CSV no trae columnas `*_st` (exportaciones antiguas), la estabilidad queda inconclusa, salvo que haya huecos.
 - Código de salida: `0` PASS, `1` FAIL, `3` INCONCLUSO (`2` para errores de uso), útil en scripts.
 
 ## Pruebas
@@ -170,7 +171,7 @@ Origen del firmware base: https://github.com/120m4n/ina_esp8266_meter (privado).
 
 **Firmware y datos**
 - [ ] Guardar la sesión fuera del navegador (en la placa o en un script que sondee `/api/readings`) para no perderla al recargar.
-- [ ] Alinear la SPEC con la implementación: el firmware muestrea cada 250 ms (la SPEC dice 1 Hz) y el CSV que descarga la interfaz no incluye las columnas de estado (`*_st`) que define la SPEC.
+- [ ] Alinear la SPEC con la implementación: el firmware muestrea cada 250 ms (la SPEC dice 1 Hz).
 - [ ] Declarar el shunt usado en la cabecera del CSV descargado si se cambia a 0,05 Ω.
 
 **Más adelante**

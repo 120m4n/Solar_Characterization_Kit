@@ -39,7 +39,7 @@ def res(r, id_):
 
 def test_parse_and_energy():
     rows, meta, dropped = A.parse_csv(to_csv(const(3601, 5, 1000, 4.0, 1000, 125)))
-    assert meta == {'shunt_ohm': '0.1', 'fw': '0.2.0'} and dropped == 0 and len(rows) == 3601
+    assert meta == {'shunt_ohm': '0.1', 'fw': '0.2.0'} and dropped is None and len(rows) == 3601
     en = A.analyze(rows, {})['energy']
     assert en['panel']['wh'] == pytest.approx(5.0) and en['panel']['ah'] == pytest.approx(1.0)   # 5 W y 1 A durante 1 h
     assert en['bat']['wh'] == pytest.approx(4.0) and en['load']['wh'] == pytest.approx(0.5)
@@ -198,10 +198,21 @@ def test_matches_interface_gap_boundary(dt):
     assert res(r, 'stab') == ('pass' if dt == 5 else 'fail')
 
 
+@NEEDS_NODE
+def test_csv_without_status_cannot_verify_stability():
+    log = const(100, 5, 1, 4, 1, 0)
+    rows, _, dropped = A.parse_csv(to_csv(log))
+    assert dropped is None
+    assert res(compare_with_interface(rows, dict(stab=True), {}, dropped=dropped), 'stab') == 'inc'
+    gap = rows + [sample(200, 5, 1, 4, 1, 0)]                                  # un hueco sigue siendo fallo
+    assert res(compare_with_interface(gap, dict(stab=True), {}, dropped=None), 'stab') == 'fail'
+    assert A.parse_csv(to_csv(log, st=('ok', 'ok', 'ok')))[2] == 0
+
+
 # --- línea de órdenes ------------------------------------------------------------------------------
 def run_cli(tmp_path, rows, argv, capsys):
     f = tmp_path / 'solar.csv'
-    f.write_text(to_csv(rows))
+    f.write_text(to_csv(rows, st=('ok', 'ok', 'ok')))
     code = A.main([str(f), *argv])
     return code, capsys.readouterr().out
 

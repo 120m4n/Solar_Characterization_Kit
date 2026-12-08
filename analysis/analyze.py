@@ -11,7 +11,8 @@ Uso:
 
 Entrada: el CSV que descarga la interfaz o las filas de /api/readings.txt concatenadas. Las líneas
 `# ...` son comentarios (se lee `shunt_ohm`) y las cabeceras repetidas se ignoran. Una fila con algún
-`*_st` distinto de `ok` se descarta y se cuenta como evento de estabilidad (SPEC).
+`*_st` distinto de `ok` se descarta y se cuenta como evento de estabilidad (SPEC). Si el CSV no trae columnas
+`*_st`, la estabilidad queda inconclusa (salvo que haya huecos, que ya la hacen fallar).
 
 Código de salida: 0 PASS, 1 FAIL, 3 INCONCLUSO (2 queda para errores de uso, como en argparse).
 """
@@ -72,7 +73,8 @@ def parse_csv(text):
         rows.append(row)
     if header is None:
         raise ValueError('el CSV no tiene cabecera (t_ms,panel_v,…)')
-    return rows, meta, dropped
+    # sin columnas *_st no se sabe si hubo lecturas fuera de rango: descartadas = None
+    return rows, meta, dropped if any(f'{k}_st' in header for k in CH) else None
 
 
 def analyze(rows, crit, panel=None, irr=False, dropped=0):
@@ -148,9 +150,12 @@ def analyze(rows, crit, panel=None, irr=False, dropped=0):
             m = isum / in_
             add('idle', 'Corriente de reposo', f'{m:.2f} mA', lim, 'pass' if m <= c['idle_ma'] else 'fail')
     if c['stab']:
-        bad = dropped + gaps
+        bad = (dropped or 0) + gaps
         if dur < 60:
             add('stab', 'Estabilidad', f'{round(dur)} s de datos', '≥ 60 s, 0 eventos', 'inc', 'Falta duración')
+        elif dropped is None and not bad:
+            add('stab', 'Estabilidad', 'sin estado', '0 eventos', 'inc',
+                'El CSV no trae el estado de las lecturas: estabilidad no verificable')
         else:
             add('stab', 'Estabilidad', f'{bad} eventos', '0 eventos', 'pass' if bad == 0 else 'fail')
     pn = P.get('pnom') * 1000 if P.get('pnom') is not None else (
@@ -182,7 +187,7 @@ def analyze(rows, crit, panel=None, irr=False, dropped=0):
                else 'INCONCLUSO' if any(r['res'] == 'inc' for r in out) else 'PASS')
     return dict(verdict=verdict, rows=out, energy=en,
                 stats=dict(wp=wp, wchg=wchg, wl=wl, dur=dur, eta=eta, pmax=pmax, voc=voc, vb=vb,
-                           gaps=gaps, gap_s=gap_s, dropped=dropped, n=len(rows)))
+                           gaps=gaps, gap_s=gap_s, dropped=dropped or 0, n=len(rows)))
 
 
 def report(res, meta, path):
