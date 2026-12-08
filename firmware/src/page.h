@@ -117,10 +117,11 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
   <select id="win" aria-label="Ventana"><option value="60">1 min</option><option value="300" selected>5 min</option><option value="1800">30 min</option><option value="0">Toda la sesión</option></select>
   <button type="button" class="b s" id="bPause" aria-pressed="false">Pausar</button>
   <button type="button" class="b s" id="bNew" title="La sesión (CSV y validación) se conserva">Reiniciar curvas</button>
-  <button type="button" class="b s" id="bImp">Importar CSV</button><input type="file" id="fImp" accept=".csv,.txt,text/csv" hidden>
+  <button type="button" class="b s" id="bDl2">Descargar CSV</button><button type="button" class="b s" id="bImp">Importar CSV</button><input type="file" id="fImp" accept=".csv,.txt,text/csv" hidden>
   <span class="note" id="impm" role="status"></span>
   <label><input type="checkbox" id="auto"> Auto-escala</label>
  </div>
+ <p class="note">El CSV sale de aquí: «Descargar CSV» guarda en tu equipo lo registrado desde que abriste la página (máximo unas 2 h). La placa no lo almacena: descárgalo antes de cerrar o recargar. Después puedes volver a verlo con «Importar CSV».</p>
  <div id="tcs"></div>
  <p class="note" id="tip">Pasa el cursor o toca cualquiera de las gráficas para leer los valores de las tres (con el teclado, las flechas ← →). Pausa para congelarlas.</p>
  <h2>Curvas del panel</h2>
@@ -570,7 +571,8 @@ function renderValidation(){
 }
 $('bRep').onclick=()=>{const rep={fecha:new Date().toISOString(),archivo:file?file.name:null,ensayo:cfg.test,preset:cfg.preset,panel:cfg.panel,sol_fuerte:cfg.irr,criterios:cfg.crit,veredicto:lastRes.verdict,filas:lastRes.rows,medidas:lastRes.stats,graficas:Object.fromEntries(PNG.filter(([id])=>$(id)._g).map(([id])=>[id,$(id).toDataURL('image/png')]))};
  dl('informe_'+stamp()+'.json',JSON.stringify(rep,null,1),'application/json');};
-$('bDl').onclick=()=>dl('solar_'+stamp()+'.csv',toCSV(log),'text/csv');
+$('bDl').onclick=$('bDl2').onclick=()=>{if(!log.length){setText($('impm'),'Aún no hay muestras que descargar.');return;}
+ setText($('impm'),'');dl('solar_'+stamp()+'.csv',toCSV(log),'text/csv');};
 $('bClr').onclick=()=>{resetSession();renderValidation();if(view==='curves')drawCurves(true);};
 $('bE').onclick=()=>{resetE();renderEnergy();};
 const stamp=()=>new Date().toISOString().replace(/[:.]/g,'-');
