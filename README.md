@@ -66,6 +66,17 @@ Si la página no carga desde un ordenador pero la placa responde a `ping`, en ma
 
 ### Encontrar la placa en la red
 
+**Con un script** (imprime la URL de la placa). Barre solo redes tuyas o donde tengas permiso.
+
+```
+tools/find_board.sh                                              # macOS
+powershell -ExecutionPolicy Bypass -File tools\find_board.ps1    # Windows
+```
+
+Si ya sabes la red, pásala: `tools/find_board.sh 192.168.1` o `-Prefix 192.168.1`.
+
+**A mano:**
+
 Desde un equipo en la misma WiFi. En los ejemplos, cambia `192.168.1` y `192.168.1.50` por tu red y la IP de tu placa.
 
 1. **Por nombre** (lo más rápido). La IP aparece entre corchetes, aunque el ping agote el tiempo de espera.
