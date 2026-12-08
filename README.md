@@ -56,6 +56,7 @@ pio run -t upload        # compilar y grabar (mantén pulsado FLASH si tu placa 
 ```
 
 1. En el primer arranque, la placa crea la red WiFi **`PowerMeter-Setup`** (portal WiFiManager). Conéctate, abre `192.168.4.1`, elige tu red e introduce la clave. Se guarda en la flash de la placa, **no en el repositorio**.
+   Si nadie usa el portal durante 3 minutos, la placa se reinicia y reintenta la red guardada.
    Para cambiar de red: con la placa ya arrancada, mantén **FLASH** (GPIO0 / D3 a GND) 3 s hasta que se encienda el LED y suéltalo. Se borra la red guardada y vuelve `PowerMeter-Setup`. No lo pulses mientras enciendes o reinicias: la placa entra en modo grabación.
 2. El ESP8266 solo usa **2,4 GHz**. Con una red de 5 GHz no se conecta.
    La placa mantiene la radio siempre activa (`WIFI_NONE_SLEEP`) y envía un datagrama UDP a la puerta de enlace cada 12 s. Así un punto de acceso móvil, como un iPhone, no la da de baja por inactividad. Esto sube el consumo de la radio.

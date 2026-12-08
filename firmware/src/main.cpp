@@ -153,7 +153,10 @@ void setup() {
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
   wm.setConnectTimeout(20);
-  wm.autoConnect("PowerMeter-Setup");
+  // Sin uso, el portal se cierra a los 3 min y la placa reinicia para reintentar la red guardada
+  // (un iPhone como punto de acceso puede no estar visible en el arranque).
+  wm.setConfigPortalTimeout(180);
+  if (!wm.autoConnect("PowerMeter-Setup")) ESP.restart();
   WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
   MDNS.begin("powermeter");
 
