@@ -58,6 +58,7 @@ thead th{border-top:0;color:var(--mu);font-weight:500;font-size:.8rem}
 button.b,select,input{font:inherit;font-size:.9rem;color:var(--ink)}
 button.b{background:var(--ink);color:#fff;border:0;padding:.45rem .9rem;cursor:pointer}
 button.b.s{background:#fff;color:var(--ink);border:1px solid var(--ink)}
+button.b:disabled{opacity:.4;cursor:default}
 select,input[type=text],input[type=number]{background:#fff;border:1px solid var(--ink);padding:.3rem .4rem;min-width:0}
 input[type=number]{width:5.5rem}input[type=text]{width:100%}
 .row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin:.4rem 0}
@@ -92,6 +93,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  </div></div></header>
 <main>
 <div id="diag" role="status"></div>
+<div class="est row" id="fbar" style="display:none"><span id="fname" role="status"></span><button type="button" class="b" id="bLive">Volver a en vivo</button></div>
 
 <div id="v_live" role="tabpanel" aria-labelledby="t_live">
  <h2>A dónde va la potencia del panel</h2>
@@ -111,6 +113,8 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
   <select id="win" aria-label="Ventana"><option value="60">1 min</option><option value="300" selected>5 min</option><option value="1800">30 min</option><option value="0">Toda la sesión</option></select>
   <button type="button" class="b s" id="bPause" aria-pressed="false">Pausar</button>
   <button type="button" class="b s" id="bNew" title="La sesión (CSV y validación) se conserva">Reiniciar curvas</button>
+  <button type="button" class="b s" id="bImp">Importar CSV</button><input type="file" id="fImp" accept=".csv,.txt,text/csv" hidden>
+  <span class="note" id="impm" role="status"></span>
   <label><input type="checkbox" id="auto"> Auto-escala</label>
  </div>
  <div id="tcs"></div>
@@ -212,7 +216,7 @@ function validate(log,cfg,oor){
   if(s.panel.p>50&&s.panel.v>0){rS+=s.bat.v/s.panel.v;rN++;}
   if(!q)continue;
   const dt=log[n].t-log[n-1].t;
-  if(dt>5){gaps++;continue;}
+  if(dt>5||dt<0){gaps++;continue;}
   dur+=dt;wp+=(s.panel.p+q.panel.p)/2*dt/3600;wl+=(s.load.p+q.load.p)/2*dt/3600;
   wchg+=(Math.max(s.bat.p,0)+Math.max(q.bat.p,0))/2*dt/3600;
  }
@@ -236,6 +240,7 @@ function validate(log,cfg,oor){
  if(c.stab){
   const bad=(oor||0)+gaps;
   if(dur<60)add('stab','Estabilidad',Math.round(dur)+' s de datos','≥ 60 s, 0 eventos','inc','Falta duración');
+  else if(oor===null&&!bad)add('stab','Estabilidad','sin estado','0 eventos','inc','El CSV no trae el estado de las lecturas: estabilidad no verificable');
   else add('stab','Estabilidad',bad+' eventos','0 eventos',bad===0?'pass':'fail');
  }
  const pn=has(P.pnom)?P.pnom*1000:(has(P.vmp)&&has(P.imp)?P.vmp*P.imp:null);
@@ -300,10 +305,34 @@ function rint(pts){const n=pts.length;if(n<20)return{st:'few'};
  if(!(m>0)||r2<0.5)return{st:'noisy',r2};
  return{st:'ok',r:m*1000,v0:mv-m*mi,r2,lo,hi};}
 // Energía acumulada (Wh) del canal k: integral trapezoidal, ignorando huecos de más de 5 s.
-function cumWh(log,k){let e=0;const o=[];for(let j=0;j<log.length;j++){if(j){const a=log[j-1],b=log[j],dt=b.t-a.t;if(dt<5)e+=(a.S[k].p+b.S[k].p)/2*dt/3600000;}o.push([log[j].t,e]);}return o;}
+function cumWh(log,k){let e=0;const o=[];for(let j=0;j<log.length;j++){if(j){const a=log[j-1],b=log[j],dt=b.t-a.t;if(dt>=0&&dt<5)e+=(a.S[k].p+b.S[k].p)/2*dt/3600000;}o.push([log[j].t,e]);}return o;}
 // Escala Y fija de las gráficas de tiempo. u: [mín, máx] escritos por el usuario; si no valen, la de fábrica d.
 function yRange(u,d){return u&&u[0]!==''&&u[1]!==''&&+u[0]<+u[1]?[+u[0],+u[1]]:d;}
+// Auto-escala: rango redondeado hacia fuera que contiene v, de al menos minR. null si no hay datos.
+function autoRange(v,minR){if(!v.length)return null;let a=v[0],b=v[0];for(const x of v){if(x<a)a=x;if(x>b)b=x;}
+ const pos=a>=0,m=(a+b)/2,h=Math.max((b-a)*1.16,minR)/2,e=10**Math.floor(Math.log10(h/2)),f=h/2/e,st=(f<=1?1:f<=2?2:f<=5?5:10)*e,r=x=>+x.toPrecision(12);
+ const lo=r(Math.floor((m-h)/st)*st);const l=pos&&lo<0?0:lo;return[l,r(Math.ceil(Math.max(m+h,l+2*h)/st)*st)];}
 //CURVES-END
+//CSV-BEGIN
+function toCSV(log){const t0=log.length?log[0].t:0,K=['panel','bat','load'];
+ return '# shunt_ohm=0.1'+(log.length?',t0='+new Date(t0*1000).toISOString():'')+'\nt_ms,'+K.map(k=>k+'_v,'+k+'_ma,'+k+'_mw,'+k+'_st').join(',')+'\n'+
+  log.map(h=>[Math.round((h.t-t0)*1000),...K.flatMap(k=>[h.S[k].v.toFixed(3),h.S[k].i.toFixed(1),h.S[k].p.toFixed(1),h.S[k].st||'ok'])].join(',')).join('\n')+'\n';}
+// Mismas reglas que parse_csv() de analysis/analyze.py. Devuelve {log, oor}; oor=null si el CSV no trae estado.
+// Autocontenida: su código fuente se copia al Worker.
+function parseCSV(text){const K=['panel','bat','load'],log=[];let H=null,t0=0,oor=0;
+ text.split('\n').forEach((raw,n)=>{const line=raw.trim();if(!line)return;
+  if(line[0]==='#'){const m=/\bt0=([^,\s]+)/.exec(line);if(m&&!H)t0=Date.parse(m[1])/1000||0;return;}
+  const c=line.split(',').map(x=>x.trim());
+  if(c[0]==='t_ms'){if(H)return;H={};c.forEach((x,j)=>H[x]=j);
+   const miss=K.flatMap(k=>[k+'_v',k+'_ma',k+'_mw']).filter(x=>!(x in H));if(miss.length)throw new Error('faltan columnas: '+miss.join(', '));return;}
+  if(!H)throw new Error('línea '+(n+1)+': datos antes de la cabecera');
+  const num=x=>{const v=c[H[x]];if(!v||!isFinite(+v))throw new Error('línea '+(n+1)+': fila no válida');return +v;};
+  const q={t:t0+num('t_ms')/1000,S:{}};for(const k of K)q.S[k]={v:num(k+'_v'),i:num(k+'_ma'),p:num(k+'_mw')};
+  if(K.some(k=>k+'_st' in H&&c[H[k+'_st']]!=='ok'))oor++;else log.push(q);});
+ if(!H)throw new Error('el archivo no tiene la cabecera t_ms,panel_v,…');
+ if(!log.length)throw new Error('el archivo no tiene filas válidas');
+ return{log,oor:K.some(k=>k+'_st' in H)?oor:null};}
+//CSV-END
 /* ---------- ajustes y presets (solo en este navegador) ---------- */
 const CRIT0={eff:false,effMode:'abs',effMin:85,effK:0.9,cut:false,cutV:4.2,cutTol:0.05,idle:false,idleMa:2,stab:false,pmax:false,pPct:70,voc:false,vocTol:10};
 const BUILTIN={
@@ -322,6 +351,7 @@ function fillForm(){document.querySelectorAll('[data-k]').forEach(e=>{const v=ge
  $('pre').innerHTML=Object.entries(allPresets()).map(([k,p])=>`<option value="${k}">${p.name.replace(/</g,'&lt;')}</option>`).join('');$('pre').value=cfg.preset;}
 document.addEventListener('input',e=>{const k=e.target.dataset&&e.target.dataset.k;if(!k)return;
  setK(k,e.target.type==='checkbox'?e.target.checked:e.target.type==='number'?(e.target.value===''?'':+e.target.value):e.target.value);
+ if(k.startsWith('panel.')){delete YC.top;store.set('sck.y',YC);}
  store.set('sck.cfg',cfg);renderValidation();renderEst();});
 $('pre').onchange=()=>{const p=allPresets()[$('pre').value];cfg.preset=$('pre').value;cfg.crit={...CRIT0,...p.crit};if(p.panel)cfg.panel={...p.panel};store.set('sck.cfg',cfg);fillForm();renderValidation();};
 $('bSave').onclick=()=>{const name=(cfg.test||'').trim();
@@ -331,7 +361,9 @@ $('bDel').onclick=()=>{const k=$('pre').value;if(k.slice(0,2)!=='u:'){$('msg').t
  delete users[k.slice(2)];store.set('sck.presets',users);cfg.preset='custom';store.set('sck.cfg',cfg);fillForm();$('msg').textContent='Preset eliminado.';};
 
 /* ---------- sesión ---------- */
-let log=[],E={},okc=0,failc=0,oor=0,prev=null,cur=null,tDiag=0,view='live';
+let file=null,log=[],E={},okc=0,failc=0,oor=0,prev=null,cur=null,tDiag=0,view='live';
+// Datos que muestran curvas y validación: el archivo importado o la sesión en vivo.
+const data=()=>file?file.log:log;
 function resetE(){E={chg:0};K.forEach(k=>E[k]={mwh:0,mah:0,pk:0});}
 function resetSession(){log=[];oor=0;prev=null;resetE();renderEnergy();}
 function renderEnergy(){$('en').innerHTML=K.map(k=>`<tr><th scope="row" style="color:${COL[k]};font-weight:700">${NAME[k]}</th><td>${fmt(E[k].mwh/1000,4)}</td><td>${fmt(E[k].mah/1000,4)}</td><td>${fmt(E[k].pk,1)}</td></tr>`).join('')+
@@ -360,7 +392,7 @@ async function tick(){
   const S={};let all=true,anyOor=false;
   for(const k of K){const c=d[k];
    if(c.status==='unavailable'||stale){all=false;offline(k,stale&&c.status!=='unavailable'?'datos desactualizados':'sin lectura');continue;}
-   S[k]={v:c.voltage_v,i:c.current_ma,p:c.power_mw};if(c.status!=='ok')anyOor=true;
+   S[k]={v:c.voltage_v,i:c.current_ma,p:c.power_mw,st:c.status};if(c.status!=='ok')anyOor=true;
    $(k+'_p').textContent=fmt(c.power_mw,1);$(k+'_v').textContent=fmt(c.voltage_v,3);$(k+'_i').textContent=fmt(c.current_ma,1);
    $(k+'_s').textContent=c.status!=='ok'?'fuera de rango':k==='bat'?(c.current_ma>1?'cargando':c.current_ma<-1?'descargando':'en reposo'):'';
    $(k+'_s').className=c.status!=='ok'?'bad':'';}
@@ -371,7 +403,7 @@ async function tick(){
    if(prev&&now-prev.t<5){const dt=now-prev.t;for(const k of K){const p=(S[k].p+prev.S[k].p)/2,i=(S[k].i+prev.S[k].i)/2;
      E[k].mwh+=p*dt/3600;E[k].mah+=i*dt/3600;E[k].pk=Math.max(E[k].pk,S[k].p);if(k==='bat')E.chg+=Math.max(p,0)*dt/3600;}}
    prev={t:now,S};renderEnergy();renderSplit(S);renderEst();$('diag').style.display='none';
-   if(view==='curves'&&!paused)redraw();
+   if(view==='curves'&&!paused&&!file)redraw();
   }else{renderSplit(null);if(now-tDiag>5){diag();tDiag=now;}}
  }catch(e){failc++;$('cs').className='link';setText($('cs').children[1],'sin conexión');}
 }
@@ -427,22 +459,24 @@ function plot(cv,o){
  if(o.title){c.fillStyle='#101c2c';c.textAlign='left';c.fillText(o.title,L+6,T+10);}
  if(o.ring){const x=X(o.ring[0]),y=Y(o.ring[1]);c.strokeStyle='#101c2c';c.lineWidth=2;c.beginPath();c.arc(x,y,7,0,6.3);c.stroke();}
 }
-const tf=v=>v===0?'ahora':Math.abs(v)>=120?Math.round(v/60)+' min':Math.round(v)+' s';
+const tf=v=>v===0?(file?'fin':'ahora'):Math.abs(v)>=120?Math.round(v/60)+' min':Math.round(v)+' s';
 let paused=null,since=0,curAbs=null,tSec=0,rq=0;const U={p:'mW',i:'mA',v:'V'},mg=k=>$('mag_'+k).value;
 $('tcs').innerHTML=K.map(k=>`<div class="row"><h3 style="color:${COL[k]};margin:0">${NAME[k]}</h3><select id="mag_${k}" aria-label="Magnitud de ${NAME[k]}"><option value="p">Potencia (mW)</option><option value="v">Tensión (V)</option><option value="i">Corriente (mA)</option></select><label>mín <input type="number" step="any" id="y0_${k}" aria-label="Mínimo del eje de ${NAME[k]}"></label><label>máx <input type="number" step="any" id="y1_${k}" aria-label="Máximo del eje de ${NAME[k]}"></label></div><canvas class="cv" id="cvT_${k}" tabindex="0" role="img" aria-label="Gráfica de ${NAME[k]} en el tiempo"></canvas>`).join('');
-const nowT=()=>paused||Date.now()/1000;
+const nowT=()=>file?file.end:paused||Date.now()/1000,from=()=>file?-Infinity:since;
 // Rangos de fábrica por canal y magnitud; la batería admite negativos (descarga).
 const YDEF={panel:{p:[0,8000],v:[0,8],i:[0,1500]},bat:{p:[-8000,8000],v:[0,5],i:[-1500,1500]},load:{p:[0,8000],v:[0,6],i:[0,1500]}};
 const YC=store.get('sck.y',{}),yr=k=>yRange(YC[k+'.'+mg(k)],YDEF[k][mg(k)]);
 function fillY(){$('auto').checked=!!YC.auto;for(const k of K){const r=yr(k);[0,1].forEach(n=>{const e=$('y'+n+'_'+k);e.value=r[n];e.disabled=!!YC.auto;});}}
 fillY();
-function ctx(){const now=nowT(),w=+$('win').value,src=log.filter(h=>h.t>=since&&h.t<=now&&(!w||h.t>=now-w));
+function ctx(){const now=nowT(),w=+$('win').value,src=data().filter(h=>h.t>=from()&&h.t<=now&&(!w||h.t>=now-w));
  return{now,w,src,span:w||Math.max(now-(src.length?src[0].t:now),10)};}
 function drawT(){
  const{now,src,span}=ctx();
  for(const k of K){const cv=$('cvT_'+k),m=mg(k),W=cv.clientWidth||600,marks=[{y:0,c:'#8c99a4'}];
   if(curAbs!=null)marks.push({x:curAbs-now,c:'#101c2c'});
-  plot(cv,{xr:[-span,0],xf:tf,yr:YC.auto?null:yr(k),minR:YC.auto?{p:10,i:2,v:0.1}[m]:1e-9,gap:Math.max(3,3*span/W),marks,series:[{c:COL[k],pts:bucket(src.map(h=>[h.t-now,h.S[k][m]]),W)}]});}}
+  const pts=bucket(src.map(h=>[h.t-now,h.S[k][m]]),W),r=YC.auto&&autoRange(pts.map(q=>q[1]),{p:10,i:2,v:0.1}[m]);
+  if(r){YC[k+'.'+m]=r;$('y0_'+k).value=r[0];$('y1_'+k).value=r[1];}
+  plot(cv,{xr:[-span,0],xf:tf,yr:yr(k),minR:1e-9,gap:Math.max(3,3*span/W),marks,series:[{c:COL[k],pts}]});}}
 // Las gráficas lentas (panel, batería, energía, eficiencia) se repintan como mucho cada 2 s, salvo que se fuerce.
 function drawCurves(full){drawT();if(!full&&Date.now()-tSec<2000)return;tSec=Date.now();drawRest();}
 function drawRest(){
@@ -456,16 +490,17 @@ function drawRest(){
  if(has(P.isc))mi.push({y:P.isc,c:'#566574'});
  const pn=has(P.pnom)?P.pnom*1000:(has(P.vmp)&&has(P.imp)?P.vmp*P.imp:null);if(pn)mp2.push({y:pn,c:'#17703f'});
  // Curvas del panel: ambos ejes parten de 0. Tope: datos de la placa (o el de fábrica); con auto-escala, lo medido.
- const top=(plate,def,pts,a)=>YC.auto?pts.reduce((m,q)=>Math.max(m,q[a]),def/100)*1.1:has(plate)?plate*1.1:def,D=YDEF.panel,xr=[0,top(P.voc,D.v[1],pv,0)];
- plot($('cvIV'),{title:'Corriente (mA) / tensión (V)',xr,yr:[0,top(P.isc,D.i[1],pv,1)],xf:v=>+v.toFixed(1)+' V',marks:mi,series:[{c:COL.panel,dots:true,pts:pv}],ring:mp&&[mp.v,mp.i]});
- plot($('cvPV'),{title:'Potencia (mW) / tensión (V)',xr,yr:[0,top(pn,D.p[1],pw,1)],xf:v=>+v.toFixed(1)+' V',marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
+ if(YC.auto&&pv.length){const t=(pts,a)=>autoRange([0,...pts.map(q=>q[a])],1)[1];YC.top={v:t(pv,0),i:t(pv,1),p:t(pw,1)};}
+ const F=YC.top||{},D=YDEF.panel,top=(f,plate,def)=>f||(has(plate)?plate*1.1:def),xr=[0,top(F.v,P.voc,D.v[1])];
+ plot($('cvIV'),{title:'Corriente (mA) / tensión (V)',xr,yr:[0,top(F.i,P.isc,D.i[1])],xf:v=>+v.toFixed(1)+' V',marks:mi,series:[{c:COL.panel,dots:true,pts:pv}],ring:mp&&[mp.v,mp.i]});
+ plot($('cvPV'),{title:'Potencia (mW) / tensión (V)',xr,yr:[0,top(F.p,pn,D.p[1])],xf:v=>+v.toFixed(1)+' V',marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
  $('mpp').textContent=mp&&mp.p>1?'Máxima potencia medida: '+fmt(mp.p,0)+' mW a '+fmt(mp.v,2)+' V y '+fmt(mp.i,0)+' mA'+(pn?' · nominal '+fmt(pn,0)+' mW ('+fmt(mp.p/pn*100,0)+' %)':'')+'. Las líneas punteadas son los datos de la placa.':'Varía la carga del panel para recorrer la curva. Cada punto es una lectura de esta sesión.';
  const ep=[];for(const h of src)if(h.S.panel.p>50)ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
- plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,Math.max(100,...ep.map(p=>p[1]))*1.05],gap:Math.max(3,3*span/W),series:[{c:'#17703f',pts:bucket(ep,W)}],marks:[{y:100,c:'#c4ced4'}]});
+ plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,ep.reduce((m,p)=>Math.max(m,p[1]),100)*1.05],gap:Math.max(3,3*span/W),series:[{c:'#17703f',pts:bucket(ep,W)}],marks:[{y:100,c:'#c4ced4'}]});
  drawBat(now,w,src,span,W);
 }
 function renderDis(){
- const r=discharge(log.filter(h=>h.t>=since),cfg.bat),el=$('dis'),cv=$('cvD');
+ const r=discharge(data().filter(h=>h.t>=from()),cfg.bat),el=$('dis'),cv=$('cvD');
  const T={none:'La batería no se está descargando (corriente media mayor que −2 mA). Conecta una carga y vuelve a pulsar.',short:'Hace falta al menos 1 min de descarga continua. Espera un poco y vuelve a pulsar.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
  if(T[r.st]){cv.style.display='none';setText(el,T[r.st]);return;}
  let h=`<div class="est"><b>Descarga de ${dur(r.span/3600)}: consumo base ${fmt(r.po,0)} mW, medio ${fmt(r.pr,0)} mW, pico ${fmt(r.pp,0)} mW.</b> `;
@@ -473,12 +508,12 @@ function renderDis(){
  if(r.h!=null)h+=` Por tendencia de la tensión (${fmt(-r.slope*60000,1)} mV/min): ${dur(r.h)}.`;
  setHTML(el,h+' <span class="note">En la gráfica: optimista a rayas largas (verde), probable continua (azul), pesimista a puntos (rojo). Orientativo: curva genérica de Li-ion 1S y consumos medidos en esta sesión.</span></div>');
  if(!r.sc&&r.h==null){cv.style.display='none';return;}
- const now=Date.now()/1000,ser=[{c:COL.bat,pts:r.run.map(q=>[q.t-now,q.S.bat.v])}];let x1;
+ const now=nowT(),ser=[{c:COL.bat,pts:r.run.map(q=>[q.t-now,q.S.bat.v])}];let x1;
  if(r.sc){x1=Math.min(r.sc.opt,4*r.sc.prob)*3600;const s0=soc(r.v),s1=soc(r.cut);
   const proj=(hh,c,d)=>{const tm=Math.min(hh*3600,x1),pts=[];for(let k=0;k<=24;k++){const t=tm*k/24;pts.push([t,vOf(s0-(s0-s1)*t/(hh*3600))]);}return{c,dash:d,pts};};
   ser.push(proj(r.sc.opt,'#17703f',[10,5]),proj(r.sc.prob,COL.bat,[]),proj(r.sc.pes,'#bf2229',[2,4]));
  }else{x1=r.h*3600;const pts=[];for(let k=0;k<=20;k++)pts.push([x1*k/20,r.v0+r.slope*x1*k/20]);ser.push({c:COL.bat,dash:[6,4],pts});}
- const df=v=>v===0?'ahora':(v>0?'+':'')+(Math.abs(v)>=7200?(v/3600).toFixed(1)+' h':tf(v));
+ const df=v=>v===0?tf(0):(v>0?'+':'')+(Math.abs(v)>=7200?(v/3600).toFixed(1)+' h':tf(v));
  cv.style.display='';
  plot(cv,{xr:[r.run[0].t-now,x1],xf:df,minR:0.1,gap:Infinity,series:ser,marks:[{y:r.cut,c:'#a3246b'}]});
 }
@@ -489,7 +524,7 @@ function drawBat(now,w,src,span,W){
  plot($('cvR'),{xf:v=>Math.round(v*10)/10+' mA',minR:0.05,gap:Infinity,series:ser});
  const T={few:'Faltan datos: se necesitan al menos 20 lecturas en la ventana.',flat:'La corriente de la batería casi no varía (menos de 20 mA de rango). Cambia la carga para poder medir la resistencia interna.',noisy:'La tensión no sigue una recta frente a la corriente (R² '+fmt(r.r2,2)+'): la deriva de carga o el ruido dominan. Prueba con escalones de carga más marcados.'};
  setText($('rint'),r.st==='ok'?'Resistencia interna ≈ '+fmt(r.r,2)+' Ω · tensión en vacío ≈ '+fmt(r.v0,2)+' V (R² '+fmt(r.r2,2)+'). Orientativa: supone que la carga de la batería casi no cambia durante la medida.':T[r.st]);
- const full=log.filter(h=>h.t>=since&&h.t<=now);
+ const full=data().filter(h=>h.t>=from()&&h.t<=now);
  plot($('cvW'),{xr:[-span,0],xf:tf,minR:0.001,gap:Math.max(3,3*span/W),marks:[{y:0,c:'#8c99a4'}],series:K.map(k=>({c:COL[k],dash:DASH[k],pts:bucket(cumWh(full,k).filter(q=>!w||q[0]>=now-w).map(q=>[q[0]-now,q[1]]),W)}))});
 }
 const redraw=()=>rq||(rq=requestAnimationFrame(()=>{rq=0;drawCurves();}));
@@ -516,22 +551,45 @@ $('win').onchange=()=>drawCurves(true);addEventListener('resize',()=>{if(view===
 /* ---------- validación e informe ---------- */
 let lastRes=null;
 function renderValidation(){
- const r=lastRes=validate(log,cfg,oor),cls={PASS:'v-pass',FAIL:'v-fail',INCONCLUSO:'v-inc'}[r.verdict];
+ const r=lastRes=validate(data(),cfg,file?file.oor:oor),cls={PASS:'v-pass',FAIL:'v-fail',INCONCLUSO:'v-inc'}[r.verdict];
  $('verdict').innerHTML=`<div class="verdict ${cls}">${r.verdict}<small>${cfg.test?cfg.test.replace(/</g,'&lt;'):'sin nombre de ensayo'}</small></div>`;
  const T={pass:'Cumple',fail:'No cumple',inc:'Sin datos suficientes'};
  $('vrows').innerHTML=r.rows.length?r.rows.map(x=>`<tr><th scope="row">${x.label}</th><td>${x.measured}</td><td>${x.limit}</td><td><span class="chip ${x.res}">${T[x.res]}</span>${x.note?'<br><small class="note">'+x.note+'</small>':''}</td></tr>`).join(''):'<tr><td colspan=4>Activa al menos un criterio.</td></tr>';
  $('vstat').textContent=Math.round(r.stats.dur)+' s de datos · '+fmt(r.stats.wp/1000,3)+' Wh del panel';
  $('rows').textContent=log.length+' muestras';
 }
-$('bRep').onclick=()=>{const rep={fecha:new Date().toISOString(),ensayo:cfg.test,preset:cfg.preset,panel:cfg.panel,sol_fuerte:cfg.irr,criterios:cfg.crit,veredicto:lastRes.verdict,filas:lastRes.rows,medidas:lastRes.stats,graficas:Object.fromEntries(PNG.filter(([id])=>$(id)._g).map(([id])=>[id,$(id).toDataURL('image/png')]))};
+$('bRep').onclick=()=>{const rep={fecha:new Date().toISOString(),archivo:file?file.name:null,ensayo:cfg.test,preset:cfg.preset,panel:cfg.panel,sol_fuerte:cfg.irr,criterios:cfg.crit,veredicto:lastRes.verdict,filas:lastRes.rows,medidas:lastRes.stats,graficas:Object.fromEntries(PNG.filter(([id])=>$(id)._g).map(([id])=>[id,$(id).toDataURL('image/png')]))};
  dl('informe_'+stamp()+'.json',JSON.stringify(rep,null,1),'application/json');};
-const H='t_ms,panel_v,panel_ma,panel_mw,bat_v,bat_ma,bat_mw,load_v,load_ma,load_mw';
-$('bDl').onclick=()=>{const t0=log.length?log[0].t:0;
- dl('solar_'+stamp()+'.csv','# shunt_ohm=0.1\n'+H+'\n'+log.map(h=>[Math.round((h.t-t0)*1000),...K.flatMap(k=>[h.S[k].v.toFixed(3),h.S[k].i.toFixed(1),h.S[k].p.toFixed(1)])].join(',')).join('\n')+'\n','text/csv');};
+$('bDl').onclick=()=>dl('solar_'+stamp()+'.csv',toCSV(log),'text/csv');
 $('bClr').onclick=()=>{resetSession();renderValidation();if(view==='curves')drawCurves(true);};
 $('bE').onclick=()=>{resetE();renderEnergy();};
 const stamp=()=>new Date().toISOString().replace(/[:.]/g,'-');
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();}
+
+/* ---------- importación de CSV (se lee en un Worker para no congelar la página) ---------- */
+const WSRC=parseCSV.toString()+';onmessage=async e=>{try{postMessage(parseCSV(await e.data.text()));}catch(x){postMessage({err:x.message});}}';
+let winLive=null;
+function setFile(f){
+ if(f&&!file)winLive=$('win').value;
+ if(f&&paused)$('bPause').onclick();
+ $('win').value=f?'0':winLive;file=f;curAbs=null;
+ $('bPause').disabled=$('bNew').disabled=!!f;
+ $('fbar').style.display=f?'':'none';
+ setText($('fname'),f?'Viendo el archivo '+f.name+' · '+f.log.length+' muestras'+(f.oor?' · '+f.oor+' fuera de rango descartadas':'')+(f.oor===null?' · sin estado: estabilidad no verificable':'')+'. «En vivo» sigue mostrando la placa.':'');
+ $('dis').innerHTML='';$('cvD').style.display='none';
+ if(view==='curves')drawCurves(true);renderValidation();}
+function importCSV(f){
+ if(f.size>20e6){setText($('impm'),'El archivo supera 20 MB.');return;}
+ setText($('impm'),'Leyendo…');
+ const url=URL.createObjectURL(new Blob([WSRC],{type:'text/javascript'})),w=new Worker(url);
+ const end=msg=>{setText($('impm'),msg);w.terminate();URL.revokeObjectURL(url);};
+ w.onmessage=e=>{const r=e.data;if(r.err){end('No se pudo importar: '+r.err);return;}
+  end('');setFile({name:f.name,log:r.log,oor:r.oor,end:r.log.reduce((m,q)=>Math.max(m,q.t),-Infinity)});};
+ w.onerror=()=>end('No se pudo leer el archivo.');
+ w.postMessage(f);}
+$('bImp').onclick=()=>$('fImp').click();
+$('fImp').onchange=()=>{const f=$('fImp').files[0];$('fImp').value='';if(f)importCSV(f);};
+$('bLive').onclick=()=>setFile(null);
 
 /* ---------- vistas ---------- */
 const TITLE={live:'En vivo',curves:'Curvas',setup:'Ajustes y validación'},tabs=[...document.querySelectorAll('[role=tab]')];
