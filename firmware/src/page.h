@@ -110,6 +110,8 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <div class="row">
   <select id="win" aria-label="Ventana"><option value="60">1 min</option><option value="300" selected>5 min</option><option value="1800">30 min</option><option value="0">Toda la sesión</option></select>
   <button type="button" class="b s" id="bPause" aria-pressed="false">Pausar</button>
+  <button type="button" class="b s" id="bNew" title="La sesión (CSV y validación) se conserva">Reiniciar curvas</button>
+  <label><input type="checkbox" id="auto"> Auto-escala</label>
  </div>
  <div id="tcs"></div>
  <p class="note" id="tip">Pasa el cursor o toca cualquiera de las gráficas para leer los valores de las tres (con el teclado, las flechas ← →). Pausa para congelarlas.</p>
@@ -299,6 +301,8 @@ function rint(pts){const n=pts.length;if(n<20)return{st:'few'};
  return{st:'ok',r:m*1000,v0:mv-m*mi,r2,lo,hi};}
 // Energía acumulada (Wh) del canal k: integral trapezoidal, ignorando huecos de más de 5 s.
 function cumWh(log,k){let e=0;const o=[];for(let j=0;j<log.length;j++){if(j){const a=log[j-1],b=log[j],dt=b.t-a.t;if(dt<5)e+=(a.S[k].p+b.S[k].p)/2*dt/3600000;}o.push([log[j].t,e]);}return o;}
+// Escala Y fija de las gráficas de tiempo. u: [mín, máx] escritos por el usuario; si no valen, la de fábrica d.
+function yRange(u,d){return u&&u[0]!==''&&u[1]!==''&&+u[0]<+u[1]?[+u[0],+u[1]]:d;}
 //CURVES-END
 /* ---------- ajustes y presets (solo en este navegador) ---------- */
 const CRIT0={eff:false,effMode:'abs',effMin:85,effK:0.9,cut:false,cutV:4.2,cutTol:0.05,idle:false,idleMa:2,stab:false,pmax:false,pPct:70,voc:false,vocTol:10};
@@ -415,22 +419,30 @@ function plot(cv,o){
  c.strokeStyle='#101c2c';c.beginPath();c.moveTo(L+.5,T);c.lineTo(L+.5,H-B+.5);c.lineTo(W-R,H-B+.5);c.stroke();
  c.setLineDash([5,4]);for(const l of o.marks||[]){if(l.x!=null?(X(l.x)<L||X(l.x)>W-R):(Y(l.y)<T||Y(l.y)>H-B))continue;c.strokeStyle=l.c;c.beginPath();
   if(l.x!=null){const x=X(l.x);c.moveTo(x,T);c.lineTo(x,H-B);}else{const y=Y(l.y);c.moveTo(L,y);c.lineTo(W-R,y);}c.stroke();}c.setLineDash([]);
+ c.save();c.beginPath();c.rect(L,T-2,W-R-L,H-B-T+4);c.clip();
  for(const s of o.series){c.strokeStyle=s.c;c.fillStyle=s.c;
   if(s.dots){for(const p of s.pts){c.globalAlpha=p[2]==null?.45:.15+.75*p[2];c.beginPath();c.arc(X(p[0]),Y(p[1]),2.4,0,6.3);c.fill();}c.globalAlpha=1;}
   else{c.lineWidth=2;c.setLineDash(s.dash||[]);c.beginPath();let pen=false,lx=null;for(const p of s.pts){if(lx!=null&&p[0]-lx>G)pen=false;lx=p[0];const x=X(p[0]),y=Y(p[1]);pen?c.lineTo(x,y):c.moveTo(x,y);pen=true;}c.stroke();c.setLineDash([]);}}
+ c.restore();
+ if(o.title){c.fillStyle='#101c2c';c.textAlign='left';c.fillText(o.title,L+6,T+10);}
  if(o.ring){const x=X(o.ring[0]),y=Y(o.ring[1]);c.strokeStyle='#101c2c';c.lineWidth=2;c.beginPath();c.arc(x,y,7,0,6.3);c.stroke();}
 }
 const tf=v=>v===0?'ahora':Math.abs(v)>=120?Math.round(v/60)+' min':Math.round(v)+' s';
-let paused=null,curAbs=null,tSec=0,rq=0;const U={p:'mW',i:'mA',v:'V'},mg=k=>$('mag_'+k).value;
-$('tcs').innerHTML=K.map(k=>`<div class="row"><h3 style="color:${COL[k]};margin:0">${NAME[k]}</h3><select id="mag_${k}" aria-label="Magnitud de ${NAME[k]}"><option value="p">Potencia (mW)</option><option value="v">Tensión (V)</option><option value="i">Corriente (mA)</option></select></div><canvas class="cv" id="cvT_${k}" tabindex="0" role="img" aria-label="Gráfica de ${NAME[k]} en el tiempo"></canvas>`).join('');
+let paused=null,since=0,curAbs=null,tSec=0,rq=0;const U={p:'mW',i:'mA',v:'V'},mg=k=>$('mag_'+k).value;
+$('tcs').innerHTML=K.map(k=>`<div class="row"><h3 style="color:${COL[k]};margin:0">${NAME[k]}</h3><select id="mag_${k}" aria-label="Magnitud de ${NAME[k]}"><option value="p">Potencia (mW)</option><option value="v">Tensión (V)</option><option value="i">Corriente (mA)</option></select><label>mín <input type="number" step="any" id="y0_${k}" aria-label="Mínimo del eje de ${NAME[k]}"></label><label>máx <input type="number" step="any" id="y1_${k}" aria-label="Máximo del eje de ${NAME[k]}"></label></div><canvas class="cv" id="cvT_${k}" tabindex="0" role="img" aria-label="Gráfica de ${NAME[k]} en el tiempo"></canvas>`).join('');
 const nowT=()=>paused||Date.now()/1000;
-function ctx(){const now=nowT(),w=+$('win').value,src=log.filter(h=>h.t<=now&&(!w||h.t>=now-w));
+// Rangos de fábrica por canal y magnitud; la batería admite negativos (descarga).
+const YDEF={panel:{p:[0,8000],v:[0,8],i:[0,1500]},bat:{p:[-8000,8000],v:[0,5],i:[-1500,1500]},load:{p:[0,8000],v:[0,6],i:[0,1500]}};
+const YC=store.get('sck.y',{}),yr=k=>yRange(YC[k+'.'+mg(k)],YDEF[k][mg(k)]);
+function fillY(){$('auto').checked=!!YC.auto;for(const k of K){const r=yr(k);[0,1].forEach(n=>{const e=$('y'+n+'_'+k);e.value=r[n];e.disabled=!!YC.auto;});}}
+fillY();
+function ctx(){const now=nowT(),w=+$('win').value,src=log.filter(h=>h.t>=since&&h.t<=now&&(!w||h.t>=now-w));
  return{now,w,src,span:w||Math.max(now-(src.length?src[0].t:now),10)};}
 function drawT(){
  const{now,src,span}=ctx();
  for(const k of K){const cv=$('cvT_'+k),m=mg(k),W=cv.clientWidth||600,marks=[{y:0,c:'#8c99a4'}];
   if(curAbs!=null)marks.push({x:curAbs-now,c:'#101c2c'});
-  plot(cv,{xr:[-span,0],xf:tf,minR:{p:10,i:2,v:0.1}[m],gap:Math.max(3,3*span/W),marks,series:[{c:COL[k],pts:bucket(src.map(h=>[h.t-now,h.S[k][m]]),W)}]});}}
+  plot(cv,{xr:[-span,0],xf:tf,yr:YC.auto?null:yr(k),minR:YC.auto?{p:10,i:2,v:0.1}[m]:1e-9,gap:Math.max(3,3*span/W),marks,series:[{c:COL[k],pts:bucket(src.map(h=>[h.t-now,h.S[k][m]]),W)}]});}}
 // Las gráficas lentas (panel, batería, energía, eficiencia) se repintan como mucho cada 2 s, salvo que se fuerce.
 function drawCurves(full){drawT();if(!full&&Date.now()-tSec<2000)return;tSec=Date.now();drawRest();}
 function drawRest(){
@@ -443,15 +455,17 @@ function drawRest(){
  if(has(P.vmp)){mi.push({x:P.vmp,c:'#17703f'});mp2.push({x:P.vmp,c:'#17703f'});}
  if(has(P.isc))mi.push({y:P.isc,c:'#566574'});
  const pn=has(P.pnom)?P.pnom*1000:(has(P.vmp)&&has(P.imp)?P.vmp*P.imp:null);if(pn)mp2.push({y:pn,c:'#17703f'});
- plot($('cvIV'),{xf:v=>v.toFixed(1)+' V',minR:20,y0:1,marks:mi,series:[{c:COL.panel,dots:true,pts:pv}],ring:mp&&[mp.v,mp.i]});
- plot($('cvPV'),{xf:v=>v.toFixed(1)+' V',minR:20,y0:1,marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
+ // Curvas del panel: ambos ejes parten de 0. Tope: datos de la placa (o el de fábrica); con auto-escala, lo medido.
+ const top=(plate,def,pts,a)=>YC.auto?pts.reduce((m,q)=>Math.max(m,q[a]),def/100)*1.1:has(plate)?plate*1.1:def,D=YDEF.panel,xr=[0,top(P.voc,D.v[1],pv,0)];
+ plot($('cvIV'),{title:'Corriente (mA) / tensión (V)',xr,yr:[0,top(P.isc,D.i[1],pv,1)],xf:v=>+v.toFixed(1)+' V',marks:mi,series:[{c:COL.panel,dots:true,pts:pv}],ring:mp&&[mp.v,mp.i]});
+ plot($('cvPV'),{title:'Potencia (mW) / tensión (V)',xr,yr:[0,top(pn,D.p[1],pw,1)],xf:v=>+v.toFixed(1)+' V',marks:mp2,series:[{c:COL.panel,dots:true,pts:pw}],ring:mp&&[mp.v,mp.p]});
  $('mpp').textContent=mp&&mp.p>1?'Máxima potencia medida: '+fmt(mp.p,0)+' mW a '+fmt(mp.v,2)+' V y '+fmt(mp.i,0)+' mA'+(pn?' · nominal '+fmt(pn,0)+' mW ('+fmt(mp.p/pn*100,0)+' %)':'')+'. Las líneas punteadas son los datos de la placa.':'Varía la carga del panel para recorrer la curva. Cada punto es una lectura de esta sesión.';
  const ep=[];for(const h of src)if(h.S.panel.p>50)ep.push([h.t-now,(Math.max(h.S.bat.p,0)+h.S.load.p)/h.S.panel.p*100]);
  plot($('cvE'),{xr:[-span,0],xf:tf,minR:100,y0:1,yr:[0,Math.max(100,...ep.map(p=>p[1]))*1.05],gap:Math.max(3,3*span/W),series:[{c:'#17703f',pts:bucket(ep,W)}],marks:[{y:100,c:'#c4ced4'}]});
  drawBat(now,w,src,span,W);
 }
 function renderDis(){
- const r=discharge(log,cfg.bat),el=$('dis'),cv=$('cvD');
+ const r=discharge(log.filter(h=>h.t>=since),cfg.bat),el=$('dis'),cv=$('cvD');
  const T={none:'La batería no se está descargando (corriente media mayor que −2 mA). Conecta una carga y vuelve a pulsar.',short:'Hace falta al menos 1 min de descarga continua. Espera un poco y vuelve a pulsar.',cut:'La batería ya está en o bajo la tensión de corte del BMS.'};
  if(T[r.st]){cv.style.display='none';setText(el,T[r.st]);return;}
  let h=`<div class="est"><b>Descarga de ${dur(r.span/3600)}: consumo base ${fmt(r.po,0)} mW, medio ${fmt(r.pr,0)} mW, pico ${fmt(r.pp,0)} mW.</b> `;
@@ -475,7 +489,7 @@ function drawBat(now,w,src,span,W){
  plot($('cvR'),{xf:v=>Math.round(v*10)/10+' mA',minR:0.05,gap:Infinity,series:ser});
  const T={few:'Faltan datos: se necesitan al menos 20 lecturas en la ventana.',flat:'La corriente de la batería casi no varía (menos de 20 mA de rango). Cambia la carga para poder medir la resistencia interna.',noisy:'La tensión no sigue una recta frente a la corriente (R² '+fmt(r.r2,2)+'): la deriva de carga o el ruido dominan. Prueba con escalones de carga más marcados.'};
  setText($('rint'),r.st==='ok'?'Resistencia interna ≈ '+fmt(r.r,2)+' Ω · tensión en vacío ≈ '+fmt(r.v0,2)+' V (R² '+fmt(r.r2,2)+'). Orientativa: supone que la carga de la batería casi no cambia durante la medida.':T[r.st]);
- const full=log.filter(h=>h.t<=now);
+ const full=log.filter(h=>h.t>=since&&h.t<=now);
  plot($('cvW'),{xr:[-span,0],xf:tf,minR:0.001,gap:Math.max(3,3*span/W),marks:[{y:0,c:'#8c99a4'}],series:K.map(k=>({c:COL[k],dash:DASH[k],pts:bucket(cumWh(full,k).filter(q=>!w||q[0]>=now-w).map(q=>[q[0]-now,q[1]]),W)}))});
 }
 const redraw=()=>rq||(rq=requestAnimationFrame(()=>{rq=0;drawCurves();}));
@@ -488,11 +502,15 @@ for(const k of K){const cv=$('cvT_'+k);
  cv.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){curAbs=null;drawT();}});
  cv.addEventListener('keydown',e=>{const d={ArrowLeft:-1,ArrowRight:1}[e.key];if(!d)return;e.preventDefault();const{now,span}=ctx();setCursor((curAbs==null?now:curAbs)+d*span/50);});}
 $('bPause').onclick=()=>{paused=paused?null:Date.now()/1000;$('bPause').textContent=paused?'Reanudar':'Pausar';$('bPause').setAttribute('aria-pressed',!!paused);drawCurves(true);};
-document.addEventListener('change',e=>{if(e.target.id&&e.target.id.startsWith('mag_'))drawCurves(true);});
+document.addEventListener('change',e=>{const id=e.target.id||'',k=id.slice(id.indexOf('_')+1);
+ if(id==='auto')YC.auto=e.target.checked;else if(/^y[01]_/.test(id))YC[k+'.'+mg(k)]=[$('y0_'+k).value,$('y1_'+k).value];else if(!id.startsWith('mag_'))return;
+ store.set('sck.y',YC);fillY();drawCurves(true);});
 const PNG=[['cvT_panel','Panel'],['cvT_bat','Batería'],['cvT_load','Carga'],['cvIV','I-V panel'],['cvPV','P-V panel'],['cvD','Descarga'],['cvR','V-I batería'],['cvW','Energía'],['cvE','Eficiencia']];
 $('png').innerHTML=PNG.map(([id,n])=>`<button type="button" class="b s" data-png="${id}">${n}</button>`).join('');
 $('png').onclick=e=>{const id=e.target.dataset.png;if(!id)return;if(!$(id)._g){setText($('pngm'),'Esa gráfica aún no tiene datos.');return;}setText($('pngm'),'');
  $(id).toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=id+'_'+stamp()+'.png';a.click();});};
+// Las curvas vuelven a empezar desde ahora; el registro de la sesión no se toca.
+$('bNew').onclick=()=>{since=Date.now()/1000;curAbs=null;if(paused)$('bPause').onclick();$('dis').innerHTML='';$('cvD').style.display='none';drawCurves(true);};
 $('win').onchange=()=>drawCurves(true);addEventListener('resize',()=>{if(view==='curves')drawCurves(true);});
 
 /* ---------- validación e informe ---------- */

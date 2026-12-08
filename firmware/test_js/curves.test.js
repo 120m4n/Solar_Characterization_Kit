@@ -1,7 +1,7 @@
 const fs = require('fs'), assert = require('assert'), path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '../src/page.h'), 'utf8');
 const code = src.split('//CURVES-BEGIN')[1].split('//CURVES-END')[0];
-const { bucket, stride, rint, cumWh } = new Function(code + '; return {bucket,stride,rint,cumWh};')();
+const { bucket, stride, rint, cumWh, yRange } = new Function(code + '; return {bucket,stride,rint,cumWh,yRange};')();
 const P = Array.from({ length: 1000 }, (_, j) => [j, j * 2]);
 const b = bucket(P, 100); assert.equal(b.length, 100); assert.deepEqual(b[0], [4.5, 9]); assert.equal(bucket(P, 5000), P);
 const s = stride(P, 100); assert.equal(s.length, 100); assert.deepEqual(s[1], [10, 20]); assert.equal(stride(P, 5000), P);
@@ -13,3 +13,7 @@ const L = Array.from({ length: 3601 }, (_, j) => ({ t: j, S: { bat: { p: 1000 } 
 assert.ok(Math.abs(cumWh(L, 'bat')[3600][1] - 1) < 1e-9);                                                      // 1000 mW * 1 h = 1 Wh
 const G = [{ t: 0, S: { bat: { p: 1000 } } }, { t: 100, S: { bat: { p: 1000 } } }]; assert.equal(cumWh(G, 'bat')[1][1], 0);   // hueco > 5 s
 console.log('curves: OK');
+
+assert.deepEqual(yRange(['1', '3'], [0, 8]), [1, 3]);
+for (const bad of [undefined, ['', '3'], ['1', ''], ['3', '1']]) assert.deepEqual(yRange(bad, [0, 8]), [0, 8]);
+console.log('yRange ok');
