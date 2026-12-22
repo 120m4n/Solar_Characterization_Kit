@@ -107,6 +107,9 @@ void test_oled_text() {
   r.status = Status::Unavailable;
   oled_row(b, sizeof b, 'B', r);
   TEST_ASSERT_LESS_OR_EQUAL(21, (int)strlen(b));
+  r.status = Status::Ok; r.power_mw = 22750.f;
+  oled_pw(b, sizeof b, 'P', r);
+  TEST_ASSERT_EQUAL_STRING("P  +22.75 W", b);
   TEST_ASSERT_EQUAL_STRING("Red no visible", wifi_reason(1));
   TEST_ASSERT_EQUAL_STRING("", wifi_tip(4));
 }

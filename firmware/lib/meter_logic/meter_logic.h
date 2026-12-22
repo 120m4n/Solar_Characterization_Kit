@@ -166,6 +166,12 @@ inline int oled_row(char* b, size_t n, char tag, const Reading& r) {
   return snprintf(b, n, "%c %5.2fV %+5.0fmA", tag, r.voltage_v, r.current_ma);
 }
 
+// "P  +22.75 W" (con " !" si el canal está fuera de rango)
+inline int oled_pw(char* b, size_t n, char tag, const Reading& r) {
+  if (r.status == Status::Unavailable) return snprintf(b, n, "%c  --- sin dato ---", tag);
+  return snprintf(b, n, "%c %+7.2f W%s", tag, r.power_mw / 1000.0f, r.status == Status::OutOfRange ? " !" : "");
+}
+
 // --- Elegir la red desde la placa (portal) ---
 
 enum class Press { None, Short, Long };
