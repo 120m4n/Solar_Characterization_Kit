@@ -145,5 +145,59 @@ inline int csv_preamble(char* b, size_t n, uint32_t epoch, const char* fw) {
   return snprintf(b, n, "# shunt_ohm=%.2f,fw=%s,t0=%s\n%s", SHUNT_OHM, fw, iso, CSV_HEADER);
 }
 
+// --- Textos para la OLED (21 caracteres como máximo por línea) ---
+
+// Motivo de un fallo de WiFi.begin: códigos wl_status_t de Arduino.
+inline const char* wifi_reason(int st) {
+  switch (st) {
+    case 1: return "Red no visible";
+    case 4: return "Clave incorrecta";
+    case 5: return "Conexion perdida";
+    case 6: return "Sin conectar";
+    default: return "Conectando...";
+  }
+}
+// Pista para el caso típico: un hotspot de iPhone solo se anuncia con su pantalla abierta.
+inline const char* wifi_tip(int st) { return st == 1 ? "Activa el hotspot" : ""; }
+
+// "P 18.20V +1250mA"
+inline int oled_row(char* b, size_t n, char tag, const Reading& r) {
+  if (r.status == Status::Unavailable) return snprintf(b, n, "%c  --- sin dato ---", tag);
+  return snprintf(b, n, "%c %5.2fV %+5.0fmA", tag, r.voltage_v, r.current_ma);
+}
+
+// --- Elegir la red desde la placa (portal) ---
+
+enum class Press { None, Short, Long };
+inline Press press_kind(uint32_t held_ms) { return held_ms < 40 ? Press::None : held_ms < 700 ? Press::Short : Press::Long; }
+
+struct Net { char ssid[33]; int rssi; };
+
+// Ordena por señal (mayor primero), descarta nombres vacíos y repetidos (se queda con el más fuerte). Devuelve cuántas quedan.
+inline int rank_nets(Net* a, int n) {
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    if (!a[i].ssid[0]) continue;
+    int j = 0;
+    while (j < m && strcmp(a[j].ssid, a[i].ssid)) j++;
+    if (j < m) { if (a[i].rssi > a[j].rssi) a[j].rssi = a[i].rssi; continue; }
+    a[m++] = a[i];
+  }
+  for (int i = 1; i < m; i++)
+    for (int j = i; j > 0 && a[j].rssi > a[j - 1].rssi; j--) { Net t = a[j]; a[j] = a[j - 1]; a[j - 1] = t; }
+  return m;
+}
+
+// Codifica en %XX todo lo que no sea alfanumérico (seguro dentro de un literal JS y válido para UTF-8).
+inline void url_escape(char* o, size_t n, const char* s) {
+  size_t k = 0;
+  for (; *s && k + 4 < n; s++) {
+    unsigned char c = (unsigned char)*s;
+    if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) o[k++] = c;
+    else k += snprintf(o + k, n - k, "%%%02X", c);
+  }
+  o[k] = 0;
+}
+
 }  // namespace meter
 

@@ -7,6 +7,7 @@
 #include <WiFiManager.h>
 #include "meter_logic.h"
 #include "logger.h"
+#include "display.h"
 #include "page.h"
 
 static uint8_t ina_addr = 0x40;  // se autodetecta en 0x40..0x43 (A0 a GND/VS/SDA/SCL)
@@ -147,33 +148,42 @@ static void keepalive() {
   udp.endPacket();
 }
 
+static const uint32_t PORTAL_MS = 180000;  // sin uso, el portal se cierra y la placa reinicia para reintentar la red guardada
+static const char* AP_NAME = "PowerMeter-Setup";
+static WiFiManager wm;
+static bool portal = false, btn_held = false;
+static uint32_t portal_t0 = 0;
+
+static bool every(uint32_t& t, uint32_t ms) {
+  if (millis() - t < ms) return false;
+  t = millis();
+  return true;
+}
+
 // BOOT (GPIO0) mantenido 3 s con la placa ya arrancada: olvida la WiFi y reinicia en el portal.
 static void wifi_reset_button() {
-  static uint32_t since = 0;
+  static uint32_t since = 0, ui = 0;
+  btn_held = false;
   if (digitalRead(0) == HIGH) { since = 0; return; }
   if (!since) since = millis();
-  if (millis() - since < 3000) return;
+  btn_held = true;
+  uint32_t held = millis() - since;
+  if (held < 3000) {
+    char b[22];
+    snprintf(b, sizeof b, "Reset WiFi en %us", (unsigned)((3000 - held) / 1000 + 1));
+    if (held > 300 && every(ui, 200)) oled::text("Manten BOOT pulsado", b);
+    return;
+  }
   digitalWrite(LED_BUILTIN, HIGH);           // LED encendido: ya puedes soltar
+  oled::text("WiFi olvidada", "Suelta BOOT");
   while (digitalRead(0) == LOW) delay(10);   // reiniciar con GPIO0 en bajo puede dejar la placa en modo grabación
   logger::stop();
-  WiFiManager().resetSettings();
+  wm.resetSettings();
   ESP.restart();
 }
 
-void setup() {
-  pinMode(0, INPUT_PULLUP);
-  digitalWrite(LED_BUILTIN, LOW);  // LED RGB apagado
-  Wire.begin(4, 5);  // SDA=GPIO4, SCL=GPIO5
-
-  WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
-  wm.setConnectTimeout(20);
-  // Sin uso, el portal se cierra a los 3 min y la placa reinicia para reintentar la red guardada
-  // (un iPhone como punto de acceso puede no estar visible en el arranque).
-  wm.setConfigPortalTimeout(180);
-  if (!wm.autoConnect("PowerMeter-Setup")) ESP.restart();
-  WiFi.setSleep(false);                // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
+static void start_services() {
   MDNS.begin("powermeter");
-
   server.on("/", []() {
     server.send_P(200, "text/html", PAGE);
   });
@@ -186,10 +196,157 @@ void setup() {
   server.begin();
 }
 
+// Intenta la red guardada hasta 20 s mostrando en la OLED a qué red y por qué falla.
+static bool try_saved(const String& ssid) {
+  WiFi.begin();
+  char b[22], c[22];
+  snprintf(c, sizeof c, "%.21s", ssid.c_str());
+  for (uint32_t t0 = millis(); millis() - t0 < 20000 && WiFi.status() != WL_CONNECTED; delay(250)) {
+    service();
+    int st = WiFi.status();
+    snprintf(b, sizeof b, "%2u/20 s", (unsigned)((millis() - t0) / 1000));
+    oled::text("Conectando a:", c, b, meter::wifi_reason(st), meter::wifi_tip(st));
+  }
+  return WiFi.status() == WL_CONNECTED;
+}
+
+static void start_portal() {
+  portal = true;
+  portal_t0 = millis();
+  wm.setConfigPortalBlocking(false);  // la OLED y la medición siguen vivas
+  wm.setConfigPortalTimeout(0);       // el cierre lo controla portal_ui()
+  wm.startConfigPortal(AP_NAME);
+}
+
+// Elegir la red en la placa: BOOT corto = siguiente, largo = aceptar. Solo falta la clave, en el móvil.
+static meter::Net nets[16];
+static int n_nets = 0, cursor = 0;
+static enum { QR, LIST, CHOSEN } mode = QR;
+static char head[200];  // setCustomHeadElement guarda el puntero, no copia
+static char chosen[33];
+
+static void scan_nets() {
+  oled::text("Buscando redes...");
+  int n = WiFi.scanNetworks();
+  n_nets = 0;
+  for (int i = 0; i < n && n_nets < 16; i++) {
+    snprintf(nets[n_nets].ssid, sizeof nets[0].ssid, "%s", WiFi.SSID(i).c_str());
+    nets[n_nets++].rssi = WiFi.RSSI(i);
+  }
+  WiFi.scanDelete();
+  n_nets = meter::rank_nets(nets, n_nets);
+  cursor = 0;
+}
+
+static void choose(const char* ssid) {
+  snprintf(chosen, sizeof chosen, "%s", ssid);
+  char e[110];
+  meter::url_escape(e, sizeof e, ssid);
+  snprintf(head, sizeof head, "<script>addEventListener('load',function(){var s=document.getElementById('s');if(s)s.value=decodeURIComponent('%s')})</script>", e);
+  wm.setCustomHeadElement(head);
+  mode = CHOSEN;
+}
+
+static void list_ui() {
+  char row[6][22];
+  const char* r[6] = {"corto:sig  largo:OK", row[0], row[1], row[2], row[3], row[4]};
+  int total = n_nets + 1;                       // la última entrada vuelve a escanear
+  int first = cursor < 4 ? 0 : cursor - 4;      // ventana de 5 filas con el cursor visible
+  for (int i = 0; i < 5; i++) {
+    int k = first + i;
+    if (k >= total) { r[1 + i] = ""; continue; }
+    if (k == n_nets) snprintf(row[i], 22, "%c<buscar de nuevo>", k == cursor ? '>' : ' ');
+    else snprintf(row[i], 22, "%c%.15s %4d", k == cursor ? '>' : ' ', nets[k].ssid, nets[k].rssi);
+  }
+  oled::text(r[0], r[1], r[2], r[3], r[4], r[5]);
+}
+
+static void portal_button() {
+  static uint32_t down = 0;
+  if (digitalRead(0) == LOW) { if (!down) down = millis(); return; }
+  if (!down) return;
+  auto k = meter::press_kind(millis() - down);
+  down = 0;
+  if (k == meter::Press::None) return;
+  if (mode != LIST) {                      // cualquier pulsación abre la lista
+    scan_nets();
+    mode = LIST;
+  } else if (k == meter::Press::Short) {
+    cursor = (cursor + 1) % (n_nets + 1);
+  } else if (cursor == n_nets) {
+    scan_nets();
+  } else {
+    choose(nets[cursor].ssid);
+  }
+}
+
+static void portal_ui() {
+  static uint32_t t = 0;
+  if (WiFi.status() == WL_CONNECTED) {  // clave aceptada: reiniciar para arrancar los servicios limpios
+    oled::text("WiFi guardada", WiFi.SSID().c_str(), "Reiniciando...");
+    delay(1500);
+    ESP.restart();
+  }
+  uint32_t used = millis() - portal_t0;
+  if (used >= PORTAL_MS) ESP.restart();
+  portal_button();
+  if (mode == LIST) { list_ui(); return; }
+  if (!every(t, 500)) return;
+  char left[22], cli[22], a[13], b[13];
+  snprintf(left, sizeof left, "Quedan %us", (unsigned)((PORTAL_MS - used) / 1000));
+  snprintf(cli, sizeof cli, "Clientes: %d", WiFi.softAPgetStationNum());
+  const char* alt = (used / 2000) % 2 ? left : cli;
+  char qr[48];
+  snprintf(qr, sizeof qr, "WIFI:S:%s;T:nopass;;", AP_NAME);
+  if (mode == CHOSEN) {
+    snprintf(a, sizeof a, "%.12s", chosen);
+    snprintf(b, sizeof b, "%.12s", strlen(chosen) > 12 ? chosen + 12 : "");
+    const char* l[] = {"Red elegida:", a, b, "1 Unete (QR)", "2 Navegador:", "192.168.4.1", "3 Pon clave", alt};
+    oled::qr_and_text(qr, l, 8);
+  } else {
+    const char* l[] = {"1 Escanea QR", "2 Abre:", "192.168.4.1", "", "BOOT corto:", "elegir red", "", alt};
+    oled::qr_and_text(qr, l, 8);
+  }
+}
+
+static void status_ui() {
+  static uint32_t t = 0;
+  if (btn_held || !every(t, 500)) return;
+  meter::Reading r[meter::N_CH];
+  snapshot(r);
+  char l1[22], l2[22], p[22], b[22], c[22];
+  int st = WiFi.status();
+  snprintf(l1, sizeof l1, "%.13s %ddB", WiFi.SSID().c_str(), (int)WiFi.RSSI());
+  snprintf(l2, sizeof l2, "%s", st == WL_CONNECTED ? WiFi.localIP().toString().c_str() : meter::wifi_reason(st));
+  meter::oled_row(p, sizeof p, 'P', r[0]);
+  meter::oled_row(b, sizeof b, 'B', r[1]);
+  meter::oled_row(c, sizeof c, 'C', r[2]);
+  oled::text(l1, l2, p, b, c, "powermeter.local");
+}
+
+void setup() {
+  pinMode(0, INPUT_PULLUP);
+  digitalWrite(LED_BUILTIN, LOW);  // LED RGB apagado
+  Wire.begin(4, 5);  // SDA=GPIO4, SCL=GPIO5
+  oled::begin();
+  oled::text("PowerMeter", FW);
+
+  WiFi.mode(WIFI_STA);
+  String ssid = wm.getWiFiSSID(true);  // red guardada ("" si no hay)
+  if (ssid.length() && try_saved(ssid)) {
+    WiFi.setSleep(false);              // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
+    start_services();
+  } else {
+    start_portal();                    // FR-009
+  }
+}
+
 void loop() {
   service();
+  if (!portal) wifi_reset_button();
+  if (portal) { wm.process(); portal_ui(); return; }
   static uint32_t tk = 0;
   if (millis() - tk >= KEEPALIVE_MS) { tk = millis(); keepalive(); }
-  wifi_reset_button();
+  status_ui();
   server.handleClient();
 }

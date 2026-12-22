@@ -97,6 +97,33 @@ void test_average() {
   TEST_ASSERT_EQUAL_UINT16((uint16_t)-1000, q.shunt[1]);
 }
 
+void test_oled_text() {
+  Reading r;
+  r.voltage_v = 18.2f; r.current_ma = 1250.f; r.status = Status::Ok;
+  char b[32];
+  oled_row(b, sizeof b, 'P', r);
+  TEST_ASSERT_EQUAL_STRING("P 18.20V +1250mA", b);
+  TEST_ASSERT_LESS_OR_EQUAL(21, (int)strlen(b));
+  r.status = Status::Unavailable;
+  oled_row(b, sizeof b, 'B', r);
+  TEST_ASSERT_LESS_OR_EQUAL(21, (int)strlen(b));
+  TEST_ASSERT_EQUAL_STRING("Red no visible", wifi_reason(1));
+  TEST_ASSERT_EQUAL_STRING("", wifi_tip(4));
+}
+
+void test_net_list() {
+  Net a[5] = {{"B", -70}, {"", -10}, {"A", -50}, {"B", -40}, {"C", -90}};
+  int n = rank_nets(a, 5);
+  TEST_ASSERT_EQUAL(3, n);
+  TEST_ASSERT_EQUAL_STRING("B", a[0].ssid);  // el duplicado conserva la mejor señal
+  TEST_ASSERT_EQUAL(-40, a[0].rssi);
+  TEST_ASSERT_EQUAL_STRING("C", a[2].ssid);
+  char o[40];
+  url_escape(o, sizeof o, "iPhone d'Ana\xE2\x80\x99");
+  TEST_ASSERT_EQUAL_STRING("iPhone%20d%27Ana%E2%80%99", o);
+  TEST_ASSERT_TRUE(press_kind(300) == Press::Short && press_kind(900) == Press::Long && press_kind(10) == Press::None);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_power_is_v_times_i_with_sign);
@@ -107,5 +134,7 @@ int main() {
   RUN_TEST(test_log_names);
   RUN_TEST(test_csv_preamble);
   RUN_TEST(test_average);
+  RUN_TEST(test_oled_text);
+  RUN_TEST(test_net_list);
   return UNITY_END();
 }
