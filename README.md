@@ -2,7 +2,7 @@
 
 Kit barato para decidir si un **panel solar** o una **placa controladora de carga comercial** (CN3791, TP4056…) sirve o se descarta.
 
-Un **INA3221** (3 canales, I2C) mide tensión, corriente y potencia en el panel, la batería y la carga a la vez. Un **ESP8266** (D1 mini) sirve los datos por WiFi y una interfaz web calcula energía, eficiencia y un veredicto **PASS / FAIL / INCONCLUSO**. Funciona sin internet: tras flashear, todo va por WiFi.
+Un **INA3221** (3 canales, I2C) mide tensión, corriente y potencia en el panel, la batería y la carga a la vez. Un **ESP32-S3** sirve los datos por WiFi y una interfaz web calcula energía, eficiencia y un veredicto **PASS / FAIL / INCONCLUSO**. Funciona sin internet: tras flashear, todo va por WiFi.
 
 ```
 Panel ──[ch1]──► Controlador ──[ch2]──► Batería
@@ -37,10 +37,10 @@ Presets de ensayo, datos del panel, criterios PASS/FAIL, contraste con un multí
 
 | Pieza | Detalle |
 |---|---|
-| Microcontrolador | ESP8266 (D1 mini), **SDA = GPIO4, SCL = GPIO5** |
+| Microcontrolador | ESP32-S3 (perfil DevKitC-1), **SDA = GPIO4, SCL = GPIO5** |
 | Sensor | INA3221, dirección I2C 0x40–0x43 autodetectada (`/api/diag` la muestra) |
 | Shunt | 0,1 Ω por canal: ±1,6 A máx., resolución 0,4 mA, bus 0–26 V |
-| Alimentación | USB al ESP8266; el INA3221 desde 3V3 |
+| Alimentación | USB al ESP32-S3; el INA3221 desde 3V3 |
 
 Signo de la corriente: en el panel, `+` = entrega; en la batería, `+` = carga y `−` = descarga; en la carga, `+` = consumo. Conexiones: [docs/pinout.md](docs/pinout.md). Cableado en serie y masa común: [docs/hardware-baseline.md](docs/hardware-baseline.md).
 
@@ -52,13 +52,13 @@ Requiere [PlatformIO](https://platformio.org/).
 
 ```
 cd firmware
-pio run -t upload        # compilar y grabar (mantén pulsado FLASH si tu placa lo pide)
+pio run -t upload        # compilar y grabar (si no entra sola: mantén BOOT, pulsa RESET y suelta BOOT)
 ```
 
 1. En el primer arranque, la placa crea la red WiFi **`PowerMeter-Setup`** (portal WiFiManager). Conéctate, abre `192.168.4.1`, elige tu red e introduce la clave. Se guarda en la flash de la placa, **no en el repositorio**.
    Si nadie usa el portal durante 3 minutos, la placa se reinicia y reintenta la red guardada.
-   Para cambiar de red: con la placa ya arrancada, mantén **FLASH** (GPIO0 / D3 a GND) 3 s hasta que se encienda el LED y suéltalo. Se borra la red guardada y vuelve `PowerMeter-Setup`. No lo pulses mientras enciendes o reinicias: la placa entra en modo grabación.
-2. El ESP8266 solo usa **2,4 GHz**. Con una red de 5 GHz no se conecta.
+   Para cambiar de red: con la placa ya arrancada, mantén **BOOT** (GPIO0) 3 s hasta que se encienda el LED y suéltalo. Se borra la red guardada y vuelve `PowerMeter-Setup`. No lo pulses mientras enciendes o reinicias: la placa entra en modo grabación.
+2. El ESP32-S3 solo usa **2,4 GHz**. Con una red de 5 GHz no se conecta.
    La placa mantiene la radio siempre activa (`WIFI_NONE_SLEEP`) y envía un datagrama UDP a la puerta de enlace cada 12 s. Así un punto de acceso móvil, como un iPhone, no la da de baja por inactividad. Esto sube el consumo de la radio.
 3. Abre **http://powermeter.local/** (mDNS) o la IP que le dé tu router.
 
@@ -110,9 +110,18 @@ En macOS o Linux: `ping powermeter.local` y luego `arp -a` (filtra por tu MAC co
 | `/nojs` | Lecturas en HTML sin JavaScript, se refresca sola |
 | `/api/readings` | JSON: `t_ms`, `age_ms` y, por canal (`panel`, `bat`, `load`), `voltage_v`, `current_ma`, `power_mw`, `status` |
 | `/api/readings.txt` | CSV con la cabecera `# shunt_ohm=…,fw=…` y la fila actual |
+| `/api/log` | Estado del registro en flash: `logging`, `interval_ms`, `rows`, `total`, `free`, `error` |
+| `/api/log/start?epoch=…&interval=…` | `POST`. Inicia la grabación (`epoch` en segundos; intervalo 250, 500, 1000 o 5000 ms) |
+| `/api/log/stop` | `POST`. Detiene la grabación |
+| `/api/log/files` | Grabaciones guardadas: `f`, `t0`, `rows` |
+| `/api/log/get?f=…` | Descarga una grabación como CSV |
 | `/api/diag` | Estado del INA3221: versión, dirección, ID, errores y escaneo I2C |
 
 `status` ∈ `ok`, `out_of_range`, `unavailable`. La sesión (gráficas, energía, CSV, informe) vive en el navegador: al recargar la página se pierde.
+
+## Registro en la placa
+
+En **En vivo → Grabar en la placa**. La placa **no graba al arrancar**: revisa el cableado y las lecturas y pulsa «Iniciar grabación». Detalles en `docs/registro-flash.md`.
 
 ## Análisis offline
 
@@ -149,7 +158,7 @@ firmware/test_js/                pruebas de la lógica JS de la interfaz
 analysis/analyze.py               análisis offline del CSV (Wh/Ah, η, veredicto)
 analysis/test_analyze.py         pytest, con comparación contra el validate() de la interfaz
 docs/SPEC.md                     especificación, canales, CSV, criterios PASS/FAIL
-docs/pinout.md                   conexiones ESP8266 ↔ INA3221
+docs/pinout.md                   conexiones ESP32-S3 ↔ INA3221
 docs/hardware-baseline.md        cableado y validación con multímetro
 ```
 
@@ -170,7 +179,8 @@ Origen del firmware base: https://github.com/120m4n/ina_esp8266_meter (privado).
 - [ ] Hacer el escenario pesimista robusto a un pico espurio de una sola muestra.
 
 **Firmware y datos**
-- [ ] Guardar la sesión fuera del navegador (en la placa o en un script que sondee `/api/readings`) para no perderla al recargar.
+- [x] Guardar los datos en la flash de la placa, a petición desde la interfaz (`docs/registro-flash.md`).
+- [ ] Probar el registro en la placa: 1 h seguida, corte de luz y memoria llena.
 - [ ] Alinear la SPEC con la implementación: el firmware muestrea cada 250 ms (la SPEC dice 1 Hz).
 - [ ] Declarar el shunt usado en la cabecera del CSV descargado si se cambia a 0,05 Ω.
 

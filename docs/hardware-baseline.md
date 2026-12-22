@@ -9,13 +9,13 @@ El INA3221 mide la corriente que pasa **a través** de IN+ → IN− de cada can
 ```
 Fuente (+) ──► IN+ ┤INA3221├ IN− ──► Carga (+)
 Fuente (−) ─────────────┬──────────────► Carga (−)
-                        └── GND del INA3221 y GND del ESP8266
+                        └── GND del INA3221 y GND del ESP32-S3
 ```
 
 1. Apaga la fuente y desconecta la carga.
-2. Une el GND de la fuente, el de la carga, el del INA3221 y el GND del ESP8266 (masa común).
+2. Une el GND de la fuente, el de la carga, el del INA3221 y el GND del ESP32-S3 (masa común).
 3. Conecta fuente(+) a IN+ e IN− a carga(+). No pongas la carga entre IN+ e IN− ni en paralelo.
-4. Alimenta el ESP8266 por USB y el INA3221 desde 3V3 (nunca desde la fuente de la carga).
+4. Alimenta el ESP32-S3 por USB y el INA3221 desde 3V3 (nunca desde la fuente de la carga).
 5. Antes de encender, fija la fuente a ≤ 26 V y limita la corriente a < 1,6 A.
 6. Enciende la fuente y comprueba la lectura en `/` o `/nojs`.
 

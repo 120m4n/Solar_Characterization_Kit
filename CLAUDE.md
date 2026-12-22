@@ -4,7 +4,7 @@ Proyecto: Solar Characterization Kit. Idea central: usar un INA3221 para sensar 
 
 ## Léelo primero
 - `docs/SPEC.md`: objetivo, topología, telemetría, CSV, Wh, criterios PASS/FAIL.
-- `docs/pinout.md`: conexiones ESP8266 ↔ INA3221 y canales.
+- `docs/pinout.md`: conexiones ESP32-S3 ↔ INA3221 y canales.
 - `docs/hardware-baseline.md`: cableado en serie y validación con multímetro.
 
 ## Estado
@@ -16,4 +16,4 @@ Proyecto: Solar Characterization Kit. Idea central: usar un INA3221 para sensar 
 ## Reglas
 - Repo público: no subir claves WiFi ni datos personales.
 - Probar la lógica pura en el host (`pio test -e native`) antes de grabar.
-- Antes de flashear la placa, pedir al usuario que pulse el botón FLASH y esperar su confirmación.
+- Antes de flashear la placa, pedir al usuario que pulse el botón BOOT (modo grabación) y esperar su confirmación.

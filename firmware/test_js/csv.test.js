@@ -23,4 +23,7 @@ assert.equal(validate([...old.log, ...old.log], cfg, null).rows[0].res, 'fail');
 
 for (const bad of ['', 'hola', 't_ms,panel_v\n1,2', H + '\n', H + '\n0,5,,500,4,100,400,5,0,0', '1,2\n' + H])
   assert.throws(() => parseCSV(bad), Error, JSON.stringify(bad));
+// CSV que genera la placa (meter_logic: csv_preamble + csv_row): la fecha y los valores se leen igual
+const b = parseCSV('# shunt_ohm=0.10,fw=9.9,t0=2027-01-15T08:00:00Z\nt_ms,panel_v,panel_ma,panel_mw,panel_st,bat_v,bat_ma,bat_mw,bat_st,load_v,load_ma,load_mw,load_st\n1000,5.000,50.0,250.0,ok,4.000,-50.0,-200.0,ok,5.000,1000.0,5000.0,ok\n');
+assert.equal(b.log[0].t, 1800000001); assert.equal(b.oor, 0); assert.equal(b.log[0].S.bat.i, -50);
 console.log('csv: OK');

@@ -1,25 +1,28 @@
 #include <Arduino.h>
 #include <Wire.h>
-#include <ESP8266WiFi.h>
-#include <ESP8266WebServer.h>
-#include <ESP8266mDNS.h>
+#include <WiFi.h>
+#include <WiFiUdp.h>
+#include <WebServer.h>
+#include <ESPmDNS.h>
 #include <WiFiManager.h>
 #include "meter_logic.h"
+#include "logger.h"
 #include "page.h"
 
 static uint8_t ina_addr = 0x40;  // se autodetecta en 0x40..0x43 (A0 a GND/VS/SDA/SCL)
 static const uint32_t SAMPLE_MS = 250;
 static const uint32_t KEEPALIVE_MS = 12000;  // 10-15 s
-static const char* FW = "0.2.0";
+static const char* FW = "0.5.0";
 static const uint16_t INA_CFG = 0x7527;  // 3 canales, promedio 16, 1.1 ms, continuo
 
-ESP8266WebServer server(80);
+WebServer server(80);
 
 meter::Reading last[meter::N_CH];
 bool have_reading = false, configured = false;
 uint16_t diag_id = 0;
 int diag_err = -1;  // último código de Wire.endTransmission
 uint32_t last_ok_ms = 0;
+uint16_t raw_bus[meter::N_CH], raw_shunt[meter::N_CH];  // para el registro en flash
 
 static bool rd16(uint8_t reg, uint16_t& v) {
   Wire.beginTransmission(ina_addr);
@@ -47,12 +50,23 @@ static void sample() {
   for (int i = 0; ok && i < meter::N_CH; i++) ok = rd16(1 + 2 * i, sh[i]) && rd16(2 + 2 * i, bus[i]);
   if (!ok) { configured = false; return; }
   for (int i = 0; i < meter::N_CH; i++) {
+    raw_bus[i] = bus[i];
+    raw_shunt[i] = sh[i];
     last[i].voltage_v = meter::bus_v(bus[i]);
     last[i].current_ma = meter::shunt_ma(sh[i]);
     last[i].power_mw = meter::power_mw(last[i].voltage_v, last[i].current_ma);
   }
   last_ok_ms = millis();
   have_reading = true;
+}
+
+// Muestrear y grabar. También se llama durante las descargas.
+static void service() {
+  static uint32_t t = 0;
+  if (millis() - t < SAMPLE_MS) return;
+  t = millis();
+  sample();
+  if (have_reading) logger::tick(last_ok_ms, raw_bus, raw_shunt);
 }
 
 // Copia las lecturas con su estado actual (Unavailable si están caducadas).
@@ -129,27 +143,27 @@ static void keepalive() {
   static WiFiUDP udp;
   if (WiFi.status() != WL_CONNECTED) return;
   udp.beginPacket(WiFi.gatewayIP(), 9);
-  udp.write('.');
+  udp.write((uint8_t)'.');
   udp.endPacket();
 }
 
-// FLASH (GPIO0) mantenido 3 s con la placa ya arrancada: olvida la WiFi y reinicia en el portal.
+// BOOT (GPIO0) mantenido 3 s con la placa ya arrancada: olvida la WiFi y reinicia en el portal.
 static void wifi_reset_button() {
   static uint32_t since = 0;
   if (digitalRead(0) == HIGH) { since = 0; return; }
   if (!since) since = millis();
   if (millis() - since < 3000) return;
-  digitalWrite(LED_BUILTIN, LOW);            // LED encendido: ya puedes soltar
+  digitalWrite(LED_BUILTIN, HIGH);           // LED encendido: ya puedes soltar
   while (digitalRead(0) == LOW) delay(10);   // reiniciar con GPIO0 en bajo puede dejar la placa en modo grabación
+  logger::stop();
   WiFiManager().resetSettings();
   ESP.restart();
 }
 
 void setup() {
   pinMode(0, INPUT_PULLUP);
-  pinMode(LED_BUILTIN, OUTPUT);
-  digitalWrite(LED_BUILTIN, HIGH);  // apagado
-  Wire.begin(4, 5);  // SDA=GPIO4 (D2), SCL=GPIO5 (D1)
+  digitalWrite(LED_BUILTIN, LOW);  // LED RGB apagado
+  Wire.begin(4, 5);  // SDA=GPIO4, SCL=GPIO5
 
   WiFiManager wm;  // portal "PowerMeter-Setup" si no hay red guardada (FR-009)
   wm.setConnectTimeout(20);
@@ -157,28 +171,25 @@ void setup() {
   // (un iPhone como punto de acceso puede no estar visible en el arranque).
   wm.setConfigPortalTimeout(180);
   if (!wm.autoConnect("PowerMeter-Setup")) ESP.restart();
-  WiFi.setSleepMode(WIFI_NONE_SLEEP);  // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
+  WiFi.setSleep(false);                // radio siempre activa: mDNS y la web responden sin esperar a la siguiente baliza
   MDNS.begin("powermeter");
 
   server.on("/", []() {
-    StreamConstPtr page(PAGE, strlen_P(PAGE));
-    page.setTimeout(10000);  // send_P abandona tras 1 s sin avanzar y la página llegaba cortada con pérdida de paquetes
-    server.send(200, "text/html", &page);
+    server.send_P(200, "text/html", PAGE);
   });
   server.on("/api/readings", handle_readings);
   server.on("/api/readings.txt", handle_txt);
   server.on("/nojs", handle_nojs);
   server.on("/api/diag", handle_diag);
+  logger::begin(server, FW, service);
   server.onNotFound([]() { server.send(404, "text/plain", "not found"); });
   server.begin();
 }
 
 void loop() {
-  static uint32_t t = 0;
-  if (millis() - t >= SAMPLE_MS) { t = millis(); sample(); }
+  service();
   static uint32_t tk = 0;
   if (millis() - tk >= KEEPALIVE_MS) { tk = millis(); keepalive(); }
   wifi_reset_button();
   server.handleClient();
-  MDNS.update();
 }

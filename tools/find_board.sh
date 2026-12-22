@@ -31,5 +31,16 @@ for p in $prefixes; do
 done
 
 echo "No se encontró la placa. Comprueba que esté encendida, en la misma WiFi (2,4 GHz) y que PowerMeter-Setup no esté activo." >&2
-echo "En macOS, la terminal necesita permiso en Ajustes del Sistema > Privacidad y seguridad > Red local." >&2
+
+# Qué otros equipos se ven en esas redes (sin contar este equipo ni la puerta de enlace).
+gw=$(route -n get default 2>/dev/null | awk '/gateway/{print $2}')
+for p in $prefixes; do
+  others=$(arp -an | grep -F "($p." | grep -v -e incomplete -e 'ff:ff:ff:ff:ff:ff' -e permanent | awk -F'[()]' '{print $2}' | grep -v -x -F "$gw" | tr '\n' ' ')
+  echo "Otros equipos visibles en $p.x: ${others:-ninguno}" >&2
+done
+
+# El permiso de Red local solo se menciona si de verdad parece bloqueado: macOS corta la conexión con "No route to host".
+if [ -n "$gw" ] && curl -4 -sv --noproxy '*' --connect-timeout 2 -m 3 -o /dev/null "http://$gw/" 2>&1 | grep -q "No route to host"; then
+  echo "La terminal no puede acceder a tu red: dale permiso en Ajustes del Sistema > Privacidad y seguridad > Red local." >&2
+fi
 exit 1

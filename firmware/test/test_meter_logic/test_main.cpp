@@ -45,11 +45,67 @@ void test_csv_and_json() {
   TEST_ASSERT_NOT_NULL(strstr(b, "\"bat\":{\"voltage_v\":3.900,\"current_ma\":-10.0"));
 }
 
+// Registro de flash: 16 bytes crudos -> la misma fila CSV que las lecturas en vivo.
+void test_record_to_csv() {
+  TEST_ASSERT_EQUAL(16, sizeof(Rec));
+  Rec q = {1000, {5000, 4000, 5000}, {1000, (uint16_t)-1000, 20000}};  // load: 2500 cuentas = 1000 mA
+  Reading r[N_CH];
+  rec_readings(q, r);
+  char b[256];
+  csv_row(b, sizeof b, r, q.t_ms);
+  TEST_ASSERT_EQUAL_STRING("1000,5.000,50.0,250.0,ok,4.000,-50.0,-200.0,ok,5.000,1000.0,5000.0,ok\n", b);
+  q.shunt[2] = 32760;  // fondo de escala
+  rec_readings(q, r);
+  TEST_ASSERT_EQUAL(Status::OutOfRange, r[2].status);
+}
+
+void test_log_names() {
+  uint32_t e = 0;
+  TEST_ASSERT_TRUE(parse_log_name("1800000000.bin", e));
+  TEST_ASSERT_EQUAL_UINT32(1800000000u, e);
+  const char* bad[] = {"", "x.bin", "180000000.bin", "1800000000.csv", "1800000000.bin/..", "../800000000.bin",
+                       "18000000000.bin", "9999999999.bin"};
+  for (const char* n : bad) TEST_ASSERT_FALSE_MESSAGE(parse_log_name(n, e), n);
+}
+
+void test_csv_preamble() {
+  char b[256];
+  csv_preamble(b, sizeof b, 1800000000u, "9.9");
+  char want[256];
+  snprintf(want, sizeof want, "# shunt_ohm=0.10,fw=9.9,t0=2027-01-15T08:00:00Z\n%s", CSV_HEADER);
+  TEST_ASSERT_EQUAL_STRING(want, b);
+}
+
+// Promedio de las lecturas de un intervalo: conserva fracciones de LSB y nunca esconde una fuera de rango.
+void test_average() {
+  Avg a;
+  uint16_t bus[N_CH] = {5000, 4000, 5000}, sh[N_CH] = {1000, (uint16_t)-1000, 1000};
+  a.add(bus, sh);
+  uint16_t bus2[N_CH] = {5008, 4000, 5000}, sh2[N_CH] = {1008, (uint16_t)-1008, 32760};  // load fuera de rango
+  a.add(bus2, sh2);
+  a.add(bus2, sh);  // load vuelve a la normalidad dentro del intervalo
+  Rec q;
+  a.take(q);
+  Reading r[N_CH];
+  rec_readings(q, r);
+  TEST_ASSERT_FLOAT_WITHIN(0.001, 5.005, r[0].voltage_v);    // 625, 626, 626 cuentas
+  TEST_ASSERT_FLOAT_WITHIN(0.05, -50.133, r[1].current_ma);  // -125, -126, -125 (paso guardado: 0,05 mA)
+  TEST_ASSERT_EQUAL(Status::OutOfRange, r[2].status);
+  a.add(bus, sh);  // take() reinicia
+  a.take(q);
+  TEST_ASSERT_EQUAL_UINT16(1000, q.shunt[2]);
+  TEST_ASSERT_EQUAL_UINT16((uint16_t)-1000, q.shunt[1]);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_power_is_v_times_i_with_sign);
   RUN_TEST(test_status_transitions);
   RUN_TEST(test_raw_conversion);
   RUN_TEST(test_csv_and_json);
+  RUN_TEST(test_record_to_csv);
+  RUN_TEST(test_log_names);
+  RUN_TEST(test_csv_preamble);
+  RUN_TEST(test_average);
   return UNITY_END();
 }

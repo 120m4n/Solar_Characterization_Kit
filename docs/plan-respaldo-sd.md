@@ -1,6 +1,6 @@
 # Plan: respaldo en micro SD (Waveshare Micro SD Storage Board)
 
-**Estado: plan aprobado, sin implementar.** Se aprobaron las opciones recomendadas de la tabla de decisiones. Para continuar en otra sesión, empieza por la **Fase 0** y marca cada casilla al terminarla.
+**Estado: DESCARTADO. La fase 0 falló (la tarjeta no montó; demasiadas conexiones y puntos de fallo). Sustituido por `registro-flash.md`.** Se aprobaron las opciones recomendadas de la tabla de decisiones. Para continuar en otra sesión, empieza por la **Fase 0** y marca cada casilla al terminarla.
 
 ## Objetivo
 
@@ -8,7 +8,7 @@ Desde la interfaz gráfica, el usuario puede activar la micro SD como **sistema 
 
 ## Reglas del proyecto que aplican (ver `CLAUDE.md`)
 
-- Antes de flashear, pedir al usuario que pulse FLASH y esperar su confirmación.
+- Antes de flashear, pedir al usuario que pulse BOOT y esperar su confirmación.
 - Verificar por WiFi (`/api/sd`, `/api/diag`, `/api/readings`). **Nada de USB serie**: el usuario lo descartó.
 - Repo público: no subir claves WiFi ni datos personales.
 - Probar la lógica pura en el host antes de grabar: `pio test -e native`, `node test_js/*.test.js`, `python3 -m pytest analysis`.
@@ -19,7 +19,7 @@ Desde la interfaz gráfica, el usuario puede activar la micro SD como **sistema 
 
 | | Decisión |
 |---|---|
-| **A. Pin CS** | **D4 (GPIO2)**. D8 (GPIO15) debe estar a 0 al arrancar y un pull-up del módulo en CS impediría el arranque. Efecto secundario: el LED azul parpadea al escribir. |
+| **A. Pin CS** | **GPIO10** (bus SPI por defecto del ESP32-S3; no es pin de arranque). |
 | **B. Quién escribe** | **El firmware por su cuenta.** El respaldo sigue aunque se cierre o recargue la página. |
 | **C. Persistencia** | **El interruptor se guarda en EEPROM**, para que el respaldo se reanude tras un corte de luz. Cada arranque crea un archivo nuevo. |
 | **D. Intervalo** | **1 s por defecto**, con opciones de 250 ms, 500 ms, 1 s y 5 s. Los picos de menos de 1 s solo se ven con 250 ms. |
@@ -30,27 +30,30 @@ Requisitos de la tarjeta: **FAT32, 32 GB como máximo**, formateada por el usuar
 
 ## Conexión
 
-| Módulo SD | D1 mini | GPIO | Nota |
-|---|---|---|---|
-| VCC | 3V3 | — | El módulo admite 3,3 V o 5 V; con 3V3 el nivel lógico es seguro |
-| GND | G | — | Masa común con el INA3221 |
-| SCLK | D5 | 14 | SPI por hardware |
-| MISO | D6 | 12 | SPI por hardware |
-| MOSI | D7 | 13 | SPI por hardware |
-| CS | D4 | 2 | Ver decisión A |
+Cabecera de 9 pines según el [esquemático de Waveshare](https://files.waveshare.com/upload/8/83/Micro-SD-Storage-Board-Schematic.pdf). La placa **no tiene regulador ni adaptador de nivel: solo 3,3 V**.
 
-- El I2C del INA3221 (D2 = GPIO4, D1 = GPIO5) no cambia ni choca con nada.
-- **Pendiente de confirmar:** los nombres de pines (VCC, GND, MISO, MOSI, SCLK, CS) los di por la documentación habitual de Waveshare. Compruébalos contra la serigrafía de la placa antes de cablear.
+| Pin | Módulo SD | Señal SPI | ESP32-S3 |
+|---|---|---|---|
+| 9 | 3.3V | alimentación | 3V3 |
+| 8 | GND | masa | GND |
+| 7 | D0 | MISO | GPIO13 |
+| 6 | CMD | MOSI | GPIO11 |
+| 5 | CLK | SCK | GPIO12 |
+| 4 | D3 | CS | GPIO10 |
+| 3 | D2 | — | sin conectar |
+| 2 | D1 | — | sin conectar |
+| 1 | CD | detección de tarjeta | GPIO14 |
+
+- El I2C del INA3221 (GPIO4, GPIO5) no cambia.
+- Las líneas SD ya llevan pull-ups de 10 kΩ en el módulo.
 - La SD escribe con picos de unos 100 mA sobre el mismo 3V3 del INA3221. Poner un condensador de 100 µF cerca del módulo.
 
-## Datos de partida (medidos antes de planificar)
+## Datos de partida
 
-- Firmware en la rama `feat/ina3221-3-canales`: RAM 39,0 % (31 980 de 81 920 bytes), flash 40,8 % (426 027 de 1 044 464 bytes).
-- El core del ESP8266 ya incluye `SD`, `SPI`, `EEPROM` y `LittleFS`: **no hace falta ninguna dependencia nueva** en `platformio.ini`.
-- `firmware/src/main.cpp`: muestreo cada `SAMPLE_MS = 250`, `snapshot()` devuelve las lecturas actuales, endpoints `/`, `/nojs`, `/api/readings`, `/api/readings.txt`, `/api/diag`.
-- `firmware/lib/meter_logic/meter_logic.h`: `csv_row()` y `CSV_HEADER` (columnas de la SPEC con estado). La SD debe reutilizarlos.
-- El CSV que descarga la interfaz hoy no incluye las columnas `*_st` (se corrige en la fase 3).
-- La sesión del navegador (`log`, energía, gráficas) vive solo en la página y se pierde al recargar.
+- ESP32-S3 (16 MB de flash; perfil DevKitC-1 de 8 MB). Sin SD: RAM 48 004 bytes, flash 924 105 bytes.
+- El core del ESP32 incluye `SD`, `SPI`, `EEPROM` y `LittleFS`: sin dependencias nuevas.
+- `meter_logic.h`: `csv_row()` y `CSV_HEADER` (columnas de la SPEC con estado). La SD debe reutilizarlos.
+- La sesión del navegador vive solo en la página y se pierde al recargar.
 
 ## Plan de codificación (firmware)
 
@@ -58,7 +61,7 @@ Requisitos de la tarjeta: **FAT32, 32 GB como máximo**, formateada por el usuar
 - [ ] Confirmar la serigrafía del módulo y cablear según la tabla.
 - [ ] Montar la SD con `SD.begin(CS)` y exponer `GET /api/sd` con `present`, `mounted`, `total_mb` y `free_mb`.
 - [ ] Medir el consumo real de RAM y flash con la SD (mi estimación provisional: +25–35 KB de flash y +3–5 KB de RAM).
-- [ ] Verificar por WiFi. Flashear **sin** `erase`, para conservar la WiFi `APTO1005`.
+- [ ] Verificar por WiFi. Flashear **sin** `erase`, para conservar la WiFi guardada.
 
 ### Fase 1: lógica pura, probada en el host (`meter_logic`)
 - [ ] Nombre de archivo: `/sck/AAAAMMDD-HHMMSS.csv` si el navegador envía la hora, o `/sck/b0001.csv` si no.
@@ -125,9 +128,3 @@ Principio: **el navegador sigue siendo el origen principal.** Gráficas, energí
 
 - [ ] Actualizar `README.md` (sección de hardware, API y TODO), `docs/SPEC.md` y las capturas de `docs/img/`.
 - [ ] Commit y push a la rama; actualizar la descripción del PR #1 si sigue abierto.
-
-## Estado del repositorio al escribir este plan
-
-- Rama `feat/ina3221-3-canales`, con el PR #1 abierto hacia `main`.
-- Último commit subido: `9746914` (README con capturas y TODO).
-- **Sin commitear:** `analysis/` (script de análisis y pytest), los cambios de `README.md` que lo documentan y `.gitignore`. Conviene commitearlos antes de empezar la fase 0.

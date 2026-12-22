@@ -6,7 +6,7 @@
 Medir y registrar potencia en un sistema solar pequeño para decidir, con datos, si un panel o un controlador de carga comercial es descartable.
 
 ## Arquitectura
-ESP8266 (D1 mini, SDA=GPIO4, SCL=GPIO5) + INA3221 (I2C 0x40–0x43 autodetectado; tu placa responde en 0x41). Datos por WiFi (JSON y CSV), sin internet.
+ESP32-S3 (SDA=GPIO4, SCL=GPIO5) + INA3221 (I2C 0x40–0x43 autodetectado; tu placa responde en 0x41). Datos por WiFi (JSON y CSV), sin internet.
 
 ```
 Panel ──[ch1]──► Controlador ──[ch2]──► Batería
@@ -35,6 +35,8 @@ UTF-8, separador `,`, punto decimal, `\n`. Primera línea de comentario `# shunt
 `t_ms,panel_v,panel_ma,panel_mw,panel_st,bat_v,bat_ma,bat_mw,bat_st,load_v,load_ma,load_mw,load_st`
 
 Tensiones con 3 decimales, corrientes y potencias con 1. Una fila por muestra; `st != ok` ⇒ el análisis descarta la fila y la cuenta.
+
+Registro en la placa: bajo orden explícita (nunca al arrancar), en flash interna, descargable como este mismo CSV con `t0` en el comentario. Ver `registro-flash.md`.
 
 ## Energía
 Wh = ∫P dt por trapecios sobre filas válidas (mW·h/1000); Ah análogo con mA. Huecos > 5 s no se integran (se reportan como `gap_s`).
@@ -72,4 +74,4 @@ Irradiancia: sin piranómetro, el criterio de panel solo se aplica a mediodía s
 3. Pruebas de lógica pura en host (Unity en firmware, pytest en análisis).
 
 ## Referencias
-INA3221, ESP8266, CN3791, TP4056, BQ25570, Waveshare (hojas de datos).
+INA3221, ESP32-S3, CN3791, TP4056, BQ25570, Waveshare (hojas de datos).

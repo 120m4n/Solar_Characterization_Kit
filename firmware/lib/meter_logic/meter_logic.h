@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <time.h>
 
 namespace meter {
 
@@ -37,8 +39,9 @@ inline const char* status_name(Status s) {
 }
 
 // Registros INA3221: valor con signo en los bits 15..3. Shunt 40 µV/LSB, bus 8 mV/LSB.
-inline float shunt_ma(uint16_t raw, float ohm = SHUNT_OHM) { return (int16_t)raw / 8 * 0.04f / ohm; }
-inline float bus_v(uint16_t raw) { return (int16_t)raw / 8 * 0.008f; }
+// Los bits 2..0 llegan a cero del chip; en los promedios guardados llevan la fracción (1/8 de LSB).
+inline float shunt_ma(uint16_t raw, float ohm = SHUNT_OHM) { return (int16_t)raw / 8.0f * 0.04f / ohm; }
+inline float bus_v(uint16_t raw) { return (int16_t)raw / 8.0f * 0.008f; }
 
 constexpr int N_CH = 3;
 constexpr const char* CH_NAME[N_CH] = {"panel", "bat", "load"};
@@ -70,6 +73,76 @@ inline int csv_row(char* b, size_t n, const Reading* r, uint32_t t_ms) {
   }
   if (o < (int)n) o += snprintf(b + o, n - o, "\n");
   return o;
+}
+
+// Registro en flash: tiempo relativo al inicio del archivo y los registros crudos del INA3221.
+struct Rec {
+  uint32_t t_ms;
+  uint16_t bus[N_CH], shunt[N_CH];
+};
+static_assert(sizeof(Rec) == 16, "el formato en flash es de 16 bytes");
+
+inline void rec_readings(const Rec& q, Reading* r) {
+  for (int i = 0; i < N_CH; i++) {
+    r[i].voltage_v = bus_v(q.bus[i]);
+    r[i].current_ma = shunt_ma(q.shunt[i]);
+    r[i].power_mw = power_mw(r[i].voltage_v, r[i].current_ma);
+    r[i].status = classify(r[i].voltage_v, r[i].current_ma, 0);
+  }
+}
+
+// Promedia las lecturas crudas de un intervalo de registro. Si alguna de un canal está fuera de rango,
+// se guarda esa tal cual: el promedio no debe esconderla.
+struct Avg {
+  int32_t bus[N_CH] = {}, shunt[N_CH] = {};
+  uint16_t out_bus[N_CH] = {}, out_shunt[N_CH] = {};
+  bool out[N_CH] = {};
+  int n = 0;
+
+  void add(const uint16_t* b, const uint16_t* s) {
+    for (int i = 0; i < N_CH; i++) {
+      bus[i] += (int16_t)b[i];
+      shunt[i] += (int16_t)s[i];
+      if (classify(bus_v(b[i]), shunt_ma(s[i]), 0) == Status::OutOfRange) {
+        out[i] = true;
+        out_bus[i] = b[i];
+        out_shunt[i] = s[i];
+      }
+    }
+    n++;
+  }
+
+  // Requiere al menos un add(). Rellena las medidas de q y reinicia.
+  void take(Rec& q) {
+    for (int i = 0; i < N_CH; i++) {
+      q.bus[i] = out[i] ? out_bus[i] : (uint16_t)(int16_t)lroundf((float)bus[i] / n);
+      q.shunt[i] = out[i] ? out_shunt[i] : (uint16_t)(int16_t)lroundf((float)shunt[i] / n);
+    }
+    *this = Avg();
+  }
+};
+
+// Nombre de archivo de registro: "<epoch en segundos, 10 cifras>.bin". Nada más es válido (sin rutas).
+inline bool parse_log_name(const char* s, uint32_t& epoch) {
+  if (strlen(s) != 14 || strcmp(s + 10, ".bin") != 0) return false;
+  uint64_t v = 0;
+  for (int i = 0; i < 10; i++) {
+    if (s[i] < '0' || s[i] > '9') return false;
+    v = v * 10 + (s[i] - '0');
+  }
+  if (v > UINT32_MAX) return false;
+  epoch = (uint32_t)v;
+  return true;
+}
+
+// Comentario (con la fecha de inicio en UTC) y cabecera del CSV descargado.
+inline int csv_preamble(char* b, size_t n, uint32_t epoch, const char* fw) {
+  time_t t = (time_t)epoch;
+  struct tm u;
+  gmtime_r(&t, &u);
+  char iso[24];
+  strftime(iso, sizeof iso, "%Y-%m-%dT%H:%M:%SZ", &u);
+  return snprintf(b, n, "# shunt_ohm=%.2f,fw=%s,t0=%s\n%s", SHUNT_OHM, fw, iso, CSV_HEADER);
 }
 
 }  // namespace meter

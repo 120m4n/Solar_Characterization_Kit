@@ -89,7 +89,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
 </style></head><body>
 <header class="top"><div>
  <h1 class="brand">Kit de caracterización solar</h1>
- <div class="link" id="cs" role="status"><i></i><span>conectando…</span> · <span id="up">--</span></div>
+ <div class="link" id="cs" role="status"><i></i><span>conectando…</span> · <span id="up">--</span><b id="recDot" class="bad" hidden> · ● grabando</b></div>
  <div class="tabs" role="tablist" aria-label="Vistas">
   <button type="button" role="tab" id="t_live" data-v="live" aria-selected="true">En vivo</button>
   <button type="button" role="tab" id="t_curves" data-v="curves" aria-selected="false" tabindex="-1">Curvas</button>
@@ -109,6 +109,16 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
  <div class="tw" role="region" aria-labelledby="h_en" tabindex="0"><table><caption class="vh">Energía acumulada por canal</caption>
  <thead><tr><th scope="col">Canal</th><th scope="col">Wh</th><th scope="col">Ah</th><th scope="col">Pico (mW)</th></tr></thead><tbody id="en"></tbody></table></div>
  <div class="row"><button type="button" class="b s" id="bE">Reiniciar energía</button></div>
+ <h2>Grabar en la placa</h2>
+ <p class="note">Revisa primero el cableado y que las lecturas de arriba sean correctas. La placa no graba nada hasta que pulses «Iniciar grabación»; si se reinicia, queda detenida.</p>
+ <div class="row">
+  <label>Intervalo <select id="recIv"><option value="250">250 ms</option><option value="500">500 ms</option><option value="1000" selected>1 s</option><option value="5000">5 s</option></select></label>
+  <button type="button" class="b" id="bRec" disabled>Iniciar grabación</button>
+ </div>
+ <p id="recSt" role="status">Consultando la memoria de la placa…</p>
+ <div class="row"><b>Grabaciones guardadas</b><button type="button" class="b s" id="bFiles">Actualizar lista</button><span class="note" id="recm" role="status"></span></div>
+ <div id="files"></div>
+ <p class="note">Se guarda cada 60 s: un corte de luz pierde como mucho ese minuto. Si la memoria se llena, se borra la grabación más antigua.</p>
 </div>
 
 <div id="v_curves" role="tabpanel" aria-labelledby="t_curves" hidden>
@@ -121,7 +131,7 @@ input[type=number]{width:5.5rem}input[type=text]{width:100%}
   <span class="note" id="impm" role="status"></span>
   <label><input type="checkbox" id="auto"> Auto-escala</label>
  </div>
- <p class="note">El CSV sale de aquí: «Descargar CSV» guarda en tu equipo lo registrado desde que abriste la página (máximo unas 2 h). La placa no lo almacena: descárgalo antes de cerrar o recargar. Después puedes volver a verlo con «Importar CSV».</p>
+ <p class="note">El CSV sale de aquí: «Descargar CSV» guarda en tu equipo lo registrado desde que abriste la página (máximo unas 2 h). Descárgalo antes de cerrar o recargar; para conservar los datos en la placa usa «Grabar en la placa», en En vivo. Después puedes volver a verlo con «Importar CSV».</p>
  <div id="tcs"></div>
  <p class="note" id="tip">Pasa el cursor o toca cualquiera de las gráficas para leer los valores de las tres (con el teclado, las flechas ← →). Pausa para congelarlas.</p>
  <h2>Curvas del panel</h2>
@@ -441,7 +451,7 @@ function renderSplit(S){
 async function diag(){
  try{const d=await(await fetch('/api/diag',{cache:'no-store'})).json(),e=$('diag');e.style.display='block';
   setHTML(e,'<b>INA3221 no detectado.</b> Bus I2C: '+(d.scan.length?'responden '+d.scan.map(a=>'0x'+a.toString(16)).join(', '):'no responde ningún dispositivo')+
-   (d.id?' · ID leído 0x'+d.id.toString(16)+' (esperado 0x5449)':'')+'. Revisa 3V3, GND común, SDA→GPIO4 (D2) y SCL→GPIO5 (D1).');}catch(e){}
+   (d.id?' · ID leído 0x'+d.id.toString(16)+' (esperado 0x5449)':'')+'. Revisa 3V3, GND común, SDA→GPIO4 y SCL→GPIO5.');}catch(e){}
 }
 
 /* ---------- gráficas ---------- */
@@ -477,7 +487,7 @@ const nowT=()=>file?file.end:paused||Date.now()/1000,from=()=>file?-Infinity:sin
 // Rangos de fábrica por canal y magnitud; la batería admite negativos (descarga).
 const YDEF={panel:{p:[0,8000],v:[0,8],i:[0,1500]},bat:{p:[-8000,8000],v:[0,5],i:[-1500,1500]},load:{p:[0,8000],v:[0,6],i:[0,1500]}};
 const YC=store.get('sck.y',{}),yr=k=>yRange(YC[k+'.'+mg(k)],YDEF[k][mg(k)]);
-function fillY(){$('auto').checked=!!YC.auto;for(const k of K){const r=yr(k);[0,1].forEach(n=>{const e=$('y'+n+'_'+k);e.value=r[n];e.disabled=!!YC.auto;});}}
+function fillY(){$('auto').checked=!!YC.auto;for(const k of K){const r=yr(k);[0,1].forEach(n=>$('y'+n+'_'+k).value=r[n]);}}
 fillY();
 function ctx(){const now=nowT(),w=+$('win').value,src=data().filter(h=>h.t>=from()&&h.t<=now&&(!w||h.t>=now-w));
  return{now,w,src,span:w||Math.max(now-(src.length?src[0].t:now),10)};}
@@ -551,6 +561,8 @@ $('bPause').onclick=()=>{paused=paused?null:Date.now()/1000;$('bPause').textCont
 document.addEventListener('change',e=>{const id=e.target.id||'',k=id.slice(id.indexOf('_')+1);
  if(id==='auto')YC.auto=e.target.checked;else if(/^y[01]_/.test(id))YC[k+'.'+mg(k)]=[$('y0_'+k).value,$('y1_'+k).value];else if(!id.startsWith('mag_'))return;
  store.set('sck.y',YC);fillY();drawCurves(true);});
+// Los límites nunca se bloquean: al escribir uno, se quita la auto-escala (si no, el siguiente repintado lo pisaría).
+document.addEventListener('input',e=>{if(YC.auto&&/^y[01]_/.test(e.target.id||'')){YC.auto=false;$('auto').checked=false;store.set('sck.y',YC);}});
 const PNG=[['cvT_panel','Panel'],['cvT_bat','Batería'],['cvT_load','Carga'],['cvIV','I-V panel'],['cvPV','P-V panel'],['cvD','Descarga'],['cvR','V-I batería'],['cvW','Energía'],['cvE','Eficiencia']];
 $('png').innerHTML=PNG.map(([id,n])=>`<button type="button" class="b s" data-png="${id}">${n}</button>`).join('');
 $('png').onclick=e=>{const id=e.target.dataset.png;if(!id)return;if(!$(id)._g){setText($('pngm'),'Esa gráfica aún no tiene datos.');return;}setText($('pngm'),'');
@@ -602,6 +614,37 @@ function importCSV(f){
 $('bImp').onclick=()=>$('fImp').click();
 $('fImp').onchange=()=>{const f=$('fImp').files[0];$('fImp').value='';if(f)importCSV(f);};
 $('bLive').onclick=()=>setFile(null);
+
+/* ---------- registro en la flash de la placa ---------- */
+let rec=null;
+function renderRec(){
+ const b=$('bRec');b.disabled=!rec||!rec.mounted;
+ $('recDot').hidden=!(rec&&rec.logging);
+ b.textContent=rec&&rec.logging?'Detener grabación':'Iniciar grabación';
+ $('recIv').disabled=!!(rec&&rec.logging);
+ if(!rec){setText($('recSt'),'Sin respuesta de la placa.');return;}
+ if(rec.logging)$('recIv').value=rec.interval_ms;
+ const h=rec.free/16*$('recIv').value/3.6e6;
+ setText($('recSt'),(rec.error?rec.error+'. ':'')+(rec.logging?'Grabando: '+rec.rows+' muestras.':'Detenida.')+
+  ' Libre '+fmt(rec.free/1048576,1)+' de '+fmt(rec.total/1048576,1)+' MB (unas '+(h<48?fmt(h,0)+' h':fmt(h/24,0)+' días')+' a este intervalo).');}
+async function api(url,opt){const r=await fetch(url,Object.assign({cache:'no-store'},opt));if(!r.ok)throw 0;return r.json();}
+async function recPoll(){try{rec=await api('/api/log');}catch(e){rec=null;}renderRec();}
+async function listFiles(){
+ try{const l=(await api('/api/log/files')).sort((a,b)=>b.t0-a.t0);
+  $('files').innerHTML=l.length?l.map(x=>`<div class="row"><span>${new Date(x.t0*1000).toLocaleString()} · ${x.rows} muestras</span><a href="/api/log/get?f=${+x.t0}.bin" download>Descargar CSV</a><button type="button" class="b s" data-f="${+x.t0}">Ver en Curvas</button></div>`).join(''):'<p class="note">Aún no hay grabaciones.</p>';
+  setText($('recm'),'');}catch(e){setText($('recm'),'No se pudo leer la lista.');}}
+$('bRec').onclick=async()=>{const on=rec&&rec.logging;$('bRec').disabled=true;
+ try{rec=await api(on?'/api/log/stop':'/api/log/start?epoch='+Math.floor(Date.now()/1000)+'&interval='+$('recIv').value,{method:'POST'});setText($('recm'),'');}
+ catch(e){setText($('recm'),'La placa no aceptó la orden.');}
+ await recPoll();listFiles();};
+$('recIv').onchange=renderRec;
+$('bFiles').onclick=listFiles;
+$('files').onclick=async e=>{const t=e.target.dataset.f;if(!t)return;
+ setText($('recm'),'Descargando de la placa…');
+ try{const r=await fetch('/api/log/get?f='+t+'.bin');if(!r.ok)throw 0;
+  const f=new File([await r.blob()],'solar_'+t+'.csv');setText($('recm'),'');show('curves');importCSV(f);}
+ catch(x){setText($('recm'),'No se pudo descargar la grabación.');}};
+setInterval(recPoll,5000);recPoll();listFiles();
 
 /* ---------- vistas ---------- */
 const TITLE={live:'En vivo',curves:'Curvas',setup:'Ajustes y validación'},tabs=[...document.querySelectorAll('[role=tab]')];
