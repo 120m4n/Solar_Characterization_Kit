@@ -152,6 +152,9 @@ static const uint32_t PORTAL_MS = 180000;  // sin uso, el portal se cierra y la 
 static const char* AP_NAME = "PowerMeter-Setup";
 static WiFiManager wm;
 static bool portal = false, btn_held = false;
+static const int N_SCREENS = 5;
+static int screen = 0;       // 0 Resumen, 1 Potencia, 2 Red, 3 Registro, 4 Diagnóstico
+static bool redraw = true;
 static uint32_t portal_t0 = 0;
 
 static bool every(uint32_t& t, uint32_t ms) {
@@ -164,14 +167,18 @@ static bool every(uint32_t& t, uint32_t ms) {
 static void wifi_reset_button() {
   static uint32_t since = 0, ui = 0;
   btn_held = false;
-  if (digitalRead(0) == HIGH) { since = 0; return; }
+  if (digitalRead(0) == HIGH) {
+    if (since && meter::press_kind(millis() - since) == meter::Press::Short) { screen = (screen + 1) % N_SCREENS; redraw = true; }
+    since = 0;
+    return;
+  }
   if (!since) since = millis();
-  btn_held = true;
   uint32_t held = millis() - since;
+  btn_held = held >= 700;  // por debajo es una pulsación corta: cambia de pantalla
   if (held < 3000) {
     char b[22];
     snprintf(b, sizeof b, "Reset WiFi en %us", (unsigned)((3000 - held) / 1000 + 1));
-    if (held > 300 && every(ui, 200)) oled::text("Manten BOOT pulsado", b);
+    if (held >= 700 && every(ui, 200)) oled::text("Manten BOOT pulsado", b);
     return;
   }
   digitalWrite(LED_BUILTIN, HIGH);           // LED encendido: ya puedes soltar
@@ -311,17 +318,51 @@ static void portal_ui() {
 
 static void status_ui() {
   static uint32_t t = 0;
-  if (btn_held || !every(t, 500)) return;
+  if (btn_held || !(every(t, 500) || redraw)) return;
+  redraw = false;
   meter::Reading r[meter::N_CH];
-  snapshot(r);
-  char l1[22], l2[22], p[22], b[22], c[22];
+  uint32_t age = snapshot(r);
+  char l[5][22], foot[22];
+  const char* o[5] = {l[0], l[1], l[2], l[3], l[4]};
   int st = WiFi.status();
-  snprintf(l1, sizeof l1, "%.13s %ddB", WiFi.SSID().c_str(), (int)WiFi.RSSI());
-  snprintf(l2, sizeof l2, "%s", st == WL_CONNECTED ? WiFi.localIP().toString().c_str() : meter::wifi_reason(st));
-  meter::oled_row(p, sizeof p, 'P', r[0]);
-  meter::oled_row(b, sizeof b, 'B', r[1]);
-  meter::oled_row(c, sizeof c, 'C', r[2]);
-  oled::text(l1, l2, p, b, c, "powermeter.local");
+  snprintf(foot, sizeof foot, "%-18s%d/%d", "BOOT corto=sig", screen + 1, N_SCREENS);
+  switch (screen) {
+    case 0:
+      snprintf(l[0], 22, "%.13s %ddB", WiFi.SSID().c_str(), (int)WiFi.RSSI());
+      snprintf(l[1], 22, "%s", st == WL_CONNECTED ? WiFi.localIP().toString().c_str() : meter::wifi_reason(st));
+      meter::oled_row(l[2], 22, 'P', r[0]);
+      meter::oled_row(l[3], 22, 'B', r[1]);
+      meter::oled_row(l[4], 22, 'C', r[2]);
+      break;
+    case 1:
+      snprintf(l[0], 22, "Potencia  P / B / C");
+      meter::oled_pw(l[1], 22, 'P', r[0]);
+      meter::oled_pw(l[2], 22, 'B', r[1]);
+      meter::oled_pw(l[3], 22, 'C', r[2]);
+      snprintf(l[4], 22, "B: +carga -descarga");
+      break;
+    case 2:
+      snprintf(l[0], 22, "%.21s", WiFi.SSID().c_str());
+      snprintf(l[1], 22, "Senal %d dBm", (int)WiFi.RSSI());
+      snprintf(l[2], 22, "%s", st == WL_CONNECTED ? WiFi.localIP().toString().c_str() : meter::wifi_reason(st));
+      snprintf(l[3], 22, "powermeter.local");
+      snprintf(l[4], 22, "Mant. BOOT 3s=olvidar");
+      break;
+    case 3:
+      snprintf(l[0], 22, "Registro: %s", logger::active ? "GRABANDO" : "parado");
+      snprintf(l[1], 22, "Filas: %u", (unsigned)logger::rows);
+      snprintf(l[2], 22, "Libre: %u KB", (unsigned)((logger::total_b - logger::used_b) / 1024));
+      snprintf(l[3], 22, "Flash: %s", logger::mounted ? "ok" : "NO MONTADA");
+      snprintf(l[4], 22, "%.21s", logger::error);
+      break;
+    default:
+      snprintf(l[0], 22, "INA3221: %s", have_reading ? "ok" : "SIN RESPUESTA");
+      snprintf(l[1], 22, "Dir 0x%02X ID 0x%04X", ina_addr, diag_id);
+      snprintf(l[2], 22, "Ultimo dato: %u ms", (unsigned)age);
+      snprintf(l[3], 22, "I2C err %d", diag_err);
+      snprintf(l[4], 22, "FW %s heap %uK", FW, (unsigned)(ESP.getFreeHeap() / 1024));
+  }
+  oled::text(o[0], o[1], o[2], o[3], o[4], foot);
 }
 
 void setup() {
